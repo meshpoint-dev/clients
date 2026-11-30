@@ -209,7 +209,7 @@ describe("claude code tap", () => {
   it("spools prompt and reply turns and sends them once the spool is 60s old", async () => {
     const d = deps();
     expect(await runClaudeCodeTap(payload("UserPromptSubmit", { prompt: "add tests" }), d)).toBe("{}");
-    expect(await runClaudeCodeTap(payload("Stop"), d)).toBe('{"decision":"continue"}');
+    expect(await runClaudeCodeTap(payload("Stop"), d)).toBe("{}");
     expect(calls.filter((c) => c.url.includes("/v1/capture"))).toHaveLength(0);
     expect(d.spool.read("s1")).toHaveLength(2);
 
@@ -254,7 +254,7 @@ describe("claude code tap", () => {
   it("does nothing outside a repo with an origin remote", async () => {
     const d = deps({ repo: () => null });
     expect(await runClaudeCodeTap(payload("SessionStart"), d)).toBe("{}");
-    expect(await runClaudeCodeTap(payload("Stop"), d)).toBe('{"decision":"continue"}');
+    expect(await runClaudeCodeTap(payload("Stop"), d)).toBe("{}");
     expect(calls).toHaveLength(0);
   });
 
@@ -264,14 +264,14 @@ describe("claude code tap", () => {
     expect(out.decision).toBe("block");
     expect(out.reason).toContain("meshpoint");
     // The continuation Stop and every Stop after it pass until the counter refills.
-    expect(await runClaudeCodeTap(payload("Stop", { stop_hook_active: true }), d)).toBe('{"decision":"continue"}');
-    expect(await runClaudeCodeTap(payload("Stop"), d)).toBe('{"decision":"continue"}');
+    expect(await runClaudeCodeTap(payload("Stop", { stop_hook_active: true }), d)).toBe("{}");
+    expect(await runClaudeCodeTap(payload("Stop"), d)).toBe("{}");
   });
 
   it("counts replies only after the branch's last checkpoint", async () => {
     const d = deps({ readTranscript: () => replies(CHECKPOINT_TURNS + 5) });
     d.checkpoints.markCheckpoint("github.com--acme--web", "master", clock - 1);
-    expect(await runClaudeCodeTap(payload("Stop"), d)).toBe('{"decision":"continue"}');
+    expect(await runClaudeCodeTap(payload("Stop"), d)).toBe("{}");
     d.checkpoints.markCheckpoint("github.com--acme--web", "master", clock - 60_000);
     expect(JSON.parse(await runClaudeCodeTap(payload("Stop"), d)).decision).toBe("block");
   });

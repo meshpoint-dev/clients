@@ -62,7 +62,7 @@ export interface TapDeps {
 // swallows mesh failures; this layer only speaks the hook protocol.
 export async function runClaudeCodeTap(payload: HookPayload, deps: TapDeps): Promise<string> {
   const event = payload.hook_event_name ?? "";
-  const empty = event === "Stop" ? '{"decision":"continue"}' : "{}";
+  const empty = "{}";
   const repo = deps.repo(payload.cwd ?? process.cwd());
   if (!repo) return empty;
   const tap = new Tap({
@@ -113,7 +113,7 @@ export async function runClaudeCodeTap(payload: HookPayload, deps: TapDeps): Pro
       // A due checkpoint keeps the turn going so the agent writes its items now. stop_hook_active
       // means this Stop is already a continuation; never nudge twice in a row.
       const reason = payload.stop_hook_active ? null : tap.nudge(entries);
-      return reason ? JSON.stringify({ decision: "block", reason }) : '{"decision":"continue"}';
+      return reason ? JSON.stringify({ decision: "block", reason }) : "{}";
     }
     case "PreCompact":
     case "SessionEnd":

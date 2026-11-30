@@ -448,7 +448,7 @@ async function main(argv: string[]): Promise<number> {
       }
       const payload = parse<HookPayload>();
       if (!config) {
-        process.stdout.write(payload.hook_event_name === "Stop" ? '{"decision":"continue"}' : "{}");
+        process.stdout.write("{}");
         return 0;
       }
       process.stdout.write(await runClaudeCodeTap(payload, { ...hookDeps(config), ...(harness === "codex" ? { parseTranscript: parseCodexTranscript } : {}) }));

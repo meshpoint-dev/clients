@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.10.1
+
+The Claude Code and Codex `Stop` hook answered `{"decision":"continue"}` when no checkpoint was due. Claude Code's hook schema allows only `approve` or `block` there and reported a validation failure after every reply. The hook now answers `{}` like the other events; `block` with a reason when a checkpoint is due is unchanged.
+
 ## 1.10.0
 
 The distillation prompts and parsers behind `import sessions` now come from `@meshpoint/sdk` 1.4.0, shared with the platform's console Distill action, so both paths send the model the same prompt for the same transcript. No change in behaviour.
