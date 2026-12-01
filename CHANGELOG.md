@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.13.0
+
+Hook health. Every hook run is counted per project in `~/.local/state/meshpoint/health/`: the event, whether the platform answered in time, the time spent. The counts ride along with the next capture, so the platform learns about runs that failed open once it is reachable again. `meshpoint doctor` prints the last 24 hours (`hooks` line: runs per event, fail-opens, ms per run). Needs SDK 1.7.0.
+
 ## 1.12.0
 
 Refs may name a file in another repository. `items put` turns `other-repo/src/file.ts` (a checkout next to this one, named from the parent directory) and absolute paths inside another checkout into `<project>:<path>` refs; the platform then shows the item when someone edits that file in the other project, labelled `(from owner/repo)` in the edit notice. Verification skips refs into other projects. The checkpoint skill explains the form. Needs SDK 1.6.0.

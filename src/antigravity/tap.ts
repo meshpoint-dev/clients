@@ -100,6 +100,8 @@ export async function runAntigravityTap(payload: AntigravityHookPayload, deps: A
     ...(deps.touched ? { touched: deps.touched } : {}),
     ...(deps.cache ? { cache: deps.cache } : {}),
     ...(deps.local ? { local: deps.local(repo.root) } : {}),
+    ...(deps.health ? { health: deps.health } : {}),
+    ...(deps.harness ? { harness: deps.harness } : {}),
   });
   const conversations = new Conversations(deps.stateDir);
 

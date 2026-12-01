@@ -2,7 +2,8 @@
 // ok, fail or info; the command exits 1 only on a fail. Agents run this after connecting.
 import { accessSync, constants, mkdirSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
-import { configPath, loadConfig, repoContext, spoolDir, type Config, type Environment } from "./config.js";
+import { configPath, loadConfig, repoContext, spoolDir, stateDir, type Config, type Environment } from "./config.js";
+import { Health, type EventHealth } from "./health.js";
 import { api, ApiError, freshConfig } from "./control.js";
 import { detectHarnesses } from "./detect.js";
 
@@ -105,6 +106,11 @@ export async function runDoctor(opts: DoctorOptions = {}): Promise<DoctorReport>
     }
   }
 
+  if (repo) {
+    const runs = new Health(stateDir(env, home)).recent(repo.project, now);
+    checks.push(hooksCheck(runs));
+  }
+
   const spool = spoolDir(env, home);
   try {
     mkdirSync(spool, { recursive: true, mode: 0o700 });
@@ -116,6 +122,19 @@ export async function runDoctor(opts: DoctorOptions = {}): Promise<DoctorReport>
   }
 
   return { ok: checks.every((c) => c.status !== "fail"), checks };
+}
+
+// "41 runs in the last 24 h, all reached the platform, 180 ms per run": every hook of this
+// machine on this project, whichever harness ran it. Runs that failed open are information, not a
+// failure: the harness kept working.
+export function hooksCheck(runs: EventHealth[]): Check {
+  const fired = runs.reduce((n, r) => n + r.fired, 0);
+  if (fired === 0) return { id: "hooks", status: "info", detail: "no hook runs recorded here in the last 24 h" };
+  const failed = runs.reduce((n, r) => n + r.failed, 0);
+  const ms = Math.round(runs.reduce((n, r) => n + r.ms, 0) / fired);
+  const events = runs.map((r) => `${r.event} ${r.fired}`).join(", ");
+  const reach = failed === 0 ? "all reached the platform" : `${failed} failed open`;
+  return { id: "hooks", status: failed === 0 ? "ok" : "info", detail: `${fired} run${fired === 1 ? "" : "s"} in the last 24 h (${events}), ${reach}, ${ms} ms per run` };
 }
 
 export function renderDoctor(report: DoctorReport): string {

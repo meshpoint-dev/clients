@@ -8,6 +8,7 @@ import { SessionCache } from "../src/context.js";
 import { FLUSH_AFTER_MS, Spool } from "../src/spool.js";
 import type { LocalChecks } from "../src/tap.js";
 import { Touched } from "../src/touched.js";
+import { Health } from "../src/health.js";
 
 type Call = { method: string; url: string; body: any };
 
@@ -35,7 +36,7 @@ function deps(over: Partial<TapDeps> = {}): TapDeps {
         project: "p",
         branch: "master",
         checkpoint: { body: "we were refactoring auth", created_at: clock - 120_000 },
-        items: [{ id: "d1", kind: "decision", title: "Use KV", body: "edge speed", branch: "master", created_at: 1, confirmations: 0, retracted: 0, provenance: "" }],
+        items: [{ id: "d1", kind: "decision", title: "Use KV", body: "edge speed", branch: "master", created_at: 1, confirmations: 0, retracted: 0, provenance: "", refs: [], paths: [] }],
         generated_at: clock,
         source: "kv",
       });
@@ -251,6 +252,45 @@ describe("claude code tap", () => {
     await runClaudeCodeTap(payload("UserPromptSubmit", { prompt: "hi" }), d);
     expect(await runClaudeCodeTap(payload("SessionEnd"), d)).toBe("{}");
     expect(d.spool.read("s1").map((t) => t.body)).toEqual(["[user] hi"]);
+  });
+
+  it("records every hook run on disk, sends the counts with the next capture and keeps them when it fails", async () => {
+    const health = new Health(dir);
+    const d = deps({ health, harness: "claude-code", cache: new SessionCache(dir) });
+    const project = "github.com--acme--web";
+    await runClaudeCodeTap(payload("SessionStart"), d);
+    await runClaudeCodeTap(payload("PreToolUse", { tool_name: "Edit", tool_input: { file_path: "/repo/src/x.ts" } }), d);
+    await runClaudeCodeTap(payload("PreToolUse", { tool_name: "Edit", tool_input: { file_path: "/repo/src/x.ts" } }), d);
+    expect(health.recent(project, clock)).toEqual([
+      { event: "start", fired: 1, failed: 0, ms: 0 },
+      { event: "edit", fired: 2, failed: 0, ms: 0 },
+    ]);
+
+    // The platform goes away: the flush fails open and the counts stay unsent.
+    await runClaudeCodeTap(payload("UserPromptSubmit", { prompt: "hi" }), d);
+    failCapture = true;
+    clock += FLUSH_AFTER_MS + 1;
+    await runClaudeCodeTap(payload("Stop"), d);
+    expect(health.recent(project, clock).find((r) => r.event === "reply")).toEqual({ event: "reply", fired: 1, failed: 1, ms: 0 });
+    const failedSend = calls.filter((c) => c.url.endsWith("/v1/capture")).at(-1)!;
+    expect(failedSend.body.hooks).toEqual([
+      { harness: "claude-code", event: "start", fired: 1, failed: 0, ms: 0 },
+      { harness: "claude-code", event: "edit", fired: 2, failed: 0, ms: 0 },
+      { harness: "claude-code", event: "prompt", fired: 1, failed: 0, ms: 0 },
+    ]);
+
+    failCapture = false;
+    clock += FLUSH_AFTER_MS + 1;
+    await runClaudeCodeTap(payload("UserPromptSubmit", { prompt: "again" }), d);
+    const sent = calls.filter((c) => c.url.endsWith("/v1/capture")).at(-1)!;
+    expect(sent.body.hooks).toEqual([
+      { harness: "claude-code", event: "start", fired: 1, failed: 0, ms: 0 },
+      { harness: "claude-code", event: "edit", fired: 2, failed: 0, ms: 0 },
+      { harness: "claude-code", event: "prompt", fired: 1, failed: 0, ms: 0 },
+      { harness: "claude-code", event: "reply", fired: 1, failed: 1, ms: 0 },
+    ]);
+    expect(health.take(project, "claude-code").stats).toEqual([{ harness: "claude-code", event: "prompt", fired: 1, failed: 0, ms: 0 }]);
+    expect(health.recent(project, clock + 25 * 3_600_000)).toEqual([]);
   });
 
   it("does nothing outside a repo with an origin remote", async () => {

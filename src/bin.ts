@@ -20,6 +20,7 @@ import { configPath, deleteConfig, loadConfig, repoContext, saveConfig, spoolDir
 import { SessionCache } from "./context.js";
 import { localChecks, Tap } from "./tap.js";
 import { Touched } from "./touched.js";
+import { Health } from "./health.js";
 import { MeshpointError } from "@meshpoint/sdk";
 import { api, ApiError, canOpenBrowser, deviceLogin, freshConfig, login } from "./control.js";
 import { detectHarnesses, renderDetected } from "./detect.js";
@@ -422,6 +423,8 @@ async function main(argv: string[]): Promise<number> {
         touched: new Touched(stateDir()),
         cache: new SessionCache(stateDir()),
         local: (root: string) => localChecks(root, harness),
+        health: new Health(stateDir()),
+        ...(harness ? { harness } : {}),
       });
       // Each harness has its own "do nothing" answer, needed even without a login.
       if (harness === "cursor") {

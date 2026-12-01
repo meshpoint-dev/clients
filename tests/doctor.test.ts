@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { saveConfig } from "../src/config.js";
-import { agoText, renderDoctor, runDoctor } from "../src/doctor.js";
+import { agoText, hooksCheck, renderDoctor, runDoctor } from "../src/doctor.js";
+import { Health } from "../src/health.js";
 
 const home = mkdtempSync(path.join(tmpdir(), "mp-doctor-"));
 const env = { HOME: home, PATH: "" };
@@ -64,6 +65,18 @@ describe("doctor", () => {
     const clean = await runDoctor({ env, home, cwd: repo, fetch: fakeFetch(), now });
     expect(clean.ok).toBe(true);
     expect(renderDoctor(clean)).toMatch(/\nready$/);
+  });
+
+  it("reports the hook runs recorded here for the project", async () => {
+    const health = new Health(path.join(home, ".local", "state", "meshpoint"));
+    health.record("github.com--acme--web", "start", true, 300, now - 60_000);
+    health.record("github.com--acme--web", "reply", true, 100, now - 30_000);
+    health.record("github.com--acme--web", "reply", false, 1100, now - 1_000);
+    const report = await runDoctor({ env, home, cwd: repo, fetch: fakeFetch(), now });
+    const hooks = report.checks.find((c) => c.id === "hooks");
+    expect(hooks).toEqual({ id: "hooks", status: "info", detail: "3 runs in the last 24 h (start 1, reply 2), 1 failed open, 500 ms per run" });
+    expect(hooksCheck([])).toMatchObject({ status: "info", detail: "no hook runs recorded here in the last 24 h" });
+    expect(hooksCheck([{ event: "edit", fired: 4, failed: 0, ms: 400 }])).toMatchObject({ status: "ok", detail: "4 runs in the last 24 h (edit 4), all reached the platform, 100 ms per run" });
   });
 
   it("treats a project without captures as information, not failure", async () => {

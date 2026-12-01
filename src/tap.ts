@@ -1,10 +1,11 @@
 import path from "node:path";
-import { isExpired, MeshpointClient, MeshpointError, redact, type Item, type Presence, type RecallResponse } from "@meshpoint/sdk";
+import { isExpired, MeshpointClient, MeshpointError, redact, type HookStats, type Item, type Presence, type RecallResponse } from "@meshpoint/sdk";
 import { committedConventions, type CommittedConventions } from "./agents-md.js";
 import type { Checkpoints } from "./checkpoints.js";
 import { SKILL_NAME } from "./claude-code/skill.js";
 import type { TranscriptEntry } from "./claude-code/transcript.js";
 import type { Config, RepoContext } from "./config.js";
+import type { Health } from "./health.js";
 import { instructionFiles, itemsForFile, renderEditNotice, renderImportNudge, type SessionCache } from "./context.js";
 import { ID_PREFIX_CHARS } from "./items.js";
 import type { Spool, SpooledTurn } from "./spool.js";
@@ -47,7 +48,14 @@ export interface TapCoreDeps {
   cache?: SessionCache;
   // Verification against the checkout and the import nudge. Absent: items are not verified.
   local?: LocalChecks;
+  // Per-run counts (reached the platform or failed open, time spent). Absent: not recorded.
+  health?: Health;
+  // The harness the hooks run in, for the health counts.
+  harness?: string;
 }
+
+// The hook events the health counts know, independent of a harness's own event names.
+export type HookEvent = "start" | "edit" | "prompt" | "reply" | "end";
 
 const DEFAULT_PRESENCE_WAIT_MS = 1500;
 // The inject is cut to this many tokens of items; the request asks for everything so the
@@ -63,6 +71,12 @@ const STALE_LIST_MAX = 20;
 export const NUDGE_PREFIX = "Meshpoint checkpoint due";
 
 type SendResult = "ok" | "failed" | "unauthorized";
+
+// What one hook run produced and whether the platform answered in time.
+interface Outcome<T> {
+  out: T;
+  reached: boolean;
+}
 
 // One harness session's side of the mesh, independent of how the harness delivers events: recall
 // and presence rendered for injection at start, turns spooled and flushed in 60s batches, and the
@@ -81,7 +95,7 @@ export class Tap {
 
   // The context block for the start of a session, or "" when there is nothing to say.
   async start(): Promise<string> {
-    try {
+    return this.timed("start", async () => {
       const { recall, presence } = await this.client(this.repo.branch)
         .sessionStart({ budget: ALL_ITEMS_BUDGET })
         .catch(async (err: unknown) => {
@@ -107,10 +121,8 @@ export class Tap {
       if (nudge) text = `${text || `# Meshpoint: ${this.repo.project} @ ${this.repo.branch}`}\n\n${nudge}`;
       await this.flush(false);
       await Promise.race([sent, new Promise<void>((r) => setTimeout(r, VERIFY_SEND_WAIT_MS))]);
-      return text;
-    } catch {
-      return "";
-    }
+      return { out: text, reached: true };
+    });
   }
 
   // A branch with no memory and committed instruction files gets one invitation to import them.
@@ -124,20 +136,22 @@ export class Tap {
   // The notice for one file about to be edited (or just edited), or "". Items come from the
   // session-start cache with the local verdicts; presence comes from the origin, briefly.
   async edit(filePath: string): Promise<string> {
-    try {
-      const rel = this.relative(filePath);
-      if (!rel) return "";
-      if (this.deps.cache && !this.deps.cache.firstEdit(this.deps.session, rel)) return "";
-      return await this.fileContext(rel);
-    } catch {
-      return "";
-    }
+    const rel = this.relative(filePath);
+    if (!rel) return "";
+    return this.timed("edit", async () => {
+      if (this.deps.cache && !this.deps.cache.firstEdit(this.deps.session, rel)) return { out: "", reached: true };
+      return this.notice(rel);
+    });
   }
 
   // The same notice on demand, every time it is asked for (the MCP tool).
   async fileContext(filePath: string): Promise<string> {
     const rel = this.relative(filePath);
     if (!rel) return "";
+    return (await this.notice(rel)).out;
+  }
+
+  private async notice(rel: string): Promise<Outcome<string>> {
     const cached = this.deps.cache?.loadRecall(this.deps.session);
     const ctx = await Promise.race([
       this.client(this.repo.branch).context(rel).catch(() => null),
@@ -148,18 +162,22 @@ export class Tap {
     const fetched = ctx?.items ?? [];
     const own = cached ? itemsForFile(cached.items, cached.verdicts, rel) : fetched.filter((i) => !i.from_project);
     const items = [...own, ...fetched.filter((i) => i.from_project)];
-    return renderEditNotice(rel, items, ctx?.presence ?? [], this.now());
+    return { out: renderEditNotice(rel, items, ctx?.presence ?? [], this.now()), reached: ctx !== null };
   }
 
   async user(prompt: string): Promise<void> {
-    if (prompt) this.spoolTurn(`[user] ${prompt}`);
-    await this.flush(false);
+    await this.timed("prompt", async () => {
+      if (prompt) this.spoolTurn(`[user] ${prompt}`);
+      return { out: undefined, reached: await this.flush(false) };
+    });
   }
 
   async assistant(text: string, paths: string[] = []): Promise<void> {
-    if (text || paths.length > 0) this.spoolTurn(`[assistant] ${text}`, paths);
-    this.deps.touched?.append(this.repo.project, this.repo.branch, this.relativeAll(paths), this.now());
-    await this.flush(false);
+    await this.timed("reply", async () => {
+      if (text || paths.length > 0) this.spoolTurn(`[assistant] ${text}`, paths);
+      this.deps.touched?.append(this.repo.project, this.repo.branch, this.relativeAll(paths), this.now());
+      return { out: undefined, reached: await this.flush(false) };
+    });
   }
 
   // The nudge to show the agent when a checkpoint is due, else null. Recording the nudge keeps an
@@ -173,20 +191,45 @@ export class Tap {
 
   // Session end and pre-compaction: send whatever is spooled now.
   async end(): Promise<void> {
-    await this.flush(true);
+    await this.timed("end", async () => ({ out: undefined, reached: await this.flush(true) }));
   }
 
-  async flush(force: boolean): Promise<void> {
+  // True when nothing was due or the platform took the turns; false when they stay spooled.
+  async flush(force: boolean): Promise<boolean> {
     try {
-      if (!this.deps.spool.isDue(this.deps.session, this.now(), force)) return;
+      if (!this.deps.spool.isDue(this.deps.session, this.now(), force)) return true;
       const taken = this.deps.spool.take(this.deps.session);
-      let result = await this.send(taken.turns);
-      if (result === "unauthorized" && (await this.reauth())) result = await this.send(taken.turns);
+      const hooks = this.deps.health?.take(this.repo.project, this.deps.harness ?? "unknown");
+      let result = await this.send(taken.turns, hooks?.stats);
+      if (result === "unauthorized" && (await this.reauth())) result = await this.send(taken.turns, hooks?.stats);
       if (result === "ok") taken.discard();
-      else taken.restore();
+      else {
+        taken.restore();
+        hooks?.restore();
+      }
+      return result === "ok";
     } catch {
       // The spool keeps the turns for the next event.
+      return false;
     }
+  }
+
+  // Runs one hook event, swallowing failures (a broken mesh must never break the harness), and
+  // records whether the platform was reached and how long the run took.
+  private async timed<T>(event: HookEvent, run: () => Promise<Outcome<T>>): Promise<T | ""> {
+    const started = this.now();
+    let outcome: Outcome<T | "">;
+    try {
+      outcome = await run();
+    } catch {
+      outcome = { out: "", reached: false };
+    }
+    try {
+      this.deps.health?.record(this.repo.project, event, outcome.reached, this.now() - started, this.now());
+    } catch {
+      // Health is a side record; a failure to write it changes nothing for the harness.
+    }
+    return outcome.out;
   }
 
   private now(): number {
@@ -231,8 +274,9 @@ export class Tap {
     this.deps.spool.append(this.deps.session, turn);
   }
 
-  // The SDK reports a failed flush through onError instead of throwing.
-  private async send(turns: SpooledTurn[]): Promise<SendResult> {
+  // The SDK reports a failed flush through onError instead of throwing. Hook health counts ride
+  // with the first batch.
+  private async send(turns: SpooledTurn[], hooks?: HookStats[]): Promise<SendResult> {
     const byBranch = new Map<string, SpooledTurn[]>();
     for (const t of turns) byBranch.set(t.branch, [...(byBranch.get(t.branch) ?? []), t]);
     let failed = false;
@@ -242,9 +286,14 @@ export class Tap {
       if (is401(err)) unauthorized = true;
     };
     try {
+      let pending = hooks && hooks.length > 0 ? hooks : undefined;
       for (const [branch, batch] of byBranch) {
         const c = this.client(branch, note);
         for (const t of batch) c.capture({ body: t.body, at: t.at, ...(t.paths ? { paths: t.paths } : {}) });
+        if (pending) {
+          c.hooks(pending);
+          pending = undefined;
+        }
         await c.close();
       }
     } catch (err) {

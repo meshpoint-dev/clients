@@ -50,6 +50,8 @@ export async function runCursorTap(payload: CursorHookPayload, deps: TapDeps): P
     ...(deps.touched ? { touched: deps.touched } : {}),
     ...(deps.cache ? { cache: deps.cache } : {}),
     ...(deps.local ? { local: deps.local(repo.root) } : {}),
+    ...(deps.health ? { health: deps.health } : {}),
+    ...(deps.harness ? { harness: deps.harness } : {}),
   });
 
   const transcript = (): TranscriptEntry[] => {

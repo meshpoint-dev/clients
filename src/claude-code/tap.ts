@@ -1,6 +1,7 @@
 import type { Checkpoints } from "../checkpoints.js";
 import { patchFilePaths } from "../codex/transcript.js";
 import type { Config, RepoContext } from "../config.js";
+import type { Health } from "../health.js";
 import type { SessionCache } from "../context.js";
 import type { Spool } from "../spool.js";
 import { Tap, type LocalChecks } from "../tap.js";
@@ -55,6 +56,9 @@ export interface TapDeps {
   cache?: SessionCache;
   // Built per repository root: verification and instruction-file lookup need the checkout.
   local?: (root: string) => LocalChecks;
+  // Hook health counts and the harness they are filed under.
+  health?: Health;
+  harness?: string;
 }
 
 // One hook event in, one JSON answer out. Claude Code and Codex share the hook protocol (event
@@ -78,6 +82,8 @@ export async function runClaudeCodeTap(payload: HookPayload, deps: TapDeps): Pro
     ...(deps.touched ? { touched: deps.touched } : {}),
     ...(deps.cache ? { cache: deps.cache } : {}),
     ...(deps.local ? { local: deps.local(repo.root) } : {}),
+    ...(deps.health ? { health: deps.health } : {}),
+    ...(deps.harness ? { harness: deps.harness } : {}),
   });
 
   const transcript = (): TranscriptEntry[] => {

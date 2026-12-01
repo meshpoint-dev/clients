@@ -1,6 +1,7 @@
 import { appendFileSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import type { Checkpoints } from "../checkpoints.js";
+import type { Health } from "../health.js";
 import type { TranscriptEntry } from "../claude-code/transcript.js";
 import type { Config, Environment, RepoContext } from "../config.js";
 import type { Spool } from "../spool.js";
@@ -30,6 +31,7 @@ export interface OpenclawTapDeps {
   fetch?: typeof fetch;
   presenceWaitMs?: number;
   refresh?: () => Promise<Config | null>;
+  health?: Health;
 }
 
 // What the handler reads back: the bootstrap context block, or a checkpoint nudge to show on the
@@ -120,6 +122,8 @@ export async function runOpenclawTap(event: OpenclawEvent, deps: OpenclawTapDeps
     ...(deps.fetch ? { fetch: deps.fetch } : {}),
     ...(deps.presenceWaitMs !== undefined ? { presenceWaitMs: deps.presenceWaitMs } : {}),
     ...(deps.refresh ? { refresh: deps.refresh } : {}),
+    ...(deps.health ? { health: deps.health } : {}),
+    harness: "openclaw",
   });
 
   const out: OpenclawTapOutput = {};

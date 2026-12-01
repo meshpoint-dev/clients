@@ -53,7 +53,7 @@ Waiting for approval (expires in 15 min)…
 
 then polls `POST /v1/auth/device/token` every few seconds (backing off on 429 and network errors) until the user approves the code in the console, which returns the same grant as the browser flow. `--device` and `--browser` force one flow. Denial and expiry end the command with exit 1.
 
-`meshpoint doctor` checks the login file, that the token is accepted (`GET /v1/me`), that the current directory is a repo with an origin remote, that every harness found on the machine is connected (user scope or this repo), the project's last capture, and that the spool directory is writable. `·` lines are informational (no capture yet); only `✗` lines fail the command. `--json` returns `{ok, checks:[{id, status, detail}]}`.
+`meshpoint doctor` checks the login file, that the token is accepted (`GET /v1/me`), that the current directory is a repo with an origin remote, that every harness found on the machine is connected (user scope or this repo), the project's last capture, the hook runs this machine recorded for the project in the last 24 hours (and how many failed open), and that the spool directory is writable. `·` lines are informational (no capture yet, runs that failed open); only `✗` lines fail the command. `--json` returns `{ok, checks:[{id, status, detail}]}`.
 
 ## How the Claude Code adapter works
 
