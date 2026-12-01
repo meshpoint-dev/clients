@@ -103,8 +103,13 @@ export function renderEditNotice(filePath: string, items: readonly Item[], prese
   if (items.length === 0 && presence.length === 0) return "";
   const lines = [`Meshpoint, ${filePath}:`];
   for (const p of presence) lines.push(`- ${p.user}'s ${p.agent} edited this file ${age(now - p.updated_at)} on ${p.branch}.`);
-  for (const i of items) lines.push(`- [${i.kind}] ${i.title}: ${i.body}`);
+  for (const i of items) lines.push(`- [${i.kind}] ${i.title}: ${i.body}${i.from_project ? ` (from ${projectLabel(i.from_project)})` : ""}`);
   return lines.join("\n");
+}
+
+// `github.com--acme--api` reads as `acme/api`.
+function projectLabel(project: string): string {
+  return project.split("--").slice(1).join("/") || project;
 }
 
 // Committed instruction files that can seed a branch with no memory yet. Only tracked files

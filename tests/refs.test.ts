@@ -31,4 +31,12 @@ describe("refs", () => {
     expect(extractRefs("edit /repo/src/auth.ts and /etc/hosts and /dev/null and ~/package.json", "/repo", exists)).toEqual({ refs: ["src/auth.ts", "package.json"], missing: [] });
     expect(extractRefs("directory src/auth holds it", "/repo", exists).refs).toEqual(["src/auth"]);
   });
+
+  it("names a file in another checkout by its project, from the parent directory or an absolute path", () => {
+    const foreign = (abs: string) => (abs.startsWith("/work/api/") && !abs.endsWith("/missing.ts") ? `github.com--acme--api:${abs.slice("/work/api/".length)}` : null);
+    expect(extractRefs("see api/src/server.ts and /work/api/README.md, not api/missing.ts or src/gone.ts", "/work/web", exists, foreign)).toEqual({
+      refs: ["github.com--acme--api:src/server.ts", "github.com--acme--api:README.md"],
+      missing: ["api/missing.ts", "src/gone.ts"],
+    });
+  });
 });

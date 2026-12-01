@@ -38,7 +38,7 @@ Each item is an object \`{"kind", "title", "body"}\`. \`kind\` is one of:
 - Retract items that this session made wrong: a finished todo, a reversed decision with nothing in its place. The first column of "Team knowledge" is the item id.
 - \`status\` and \`todo\` items leave recall on their own after 30 days without confirmation; the durable kinds stay until replaced or retracted.
 - Items under "Possibly stale" name a file that is gone from this checkout. Check whether each still holds; retract it or write a corrected item. Do not leave them.
-- Name files by their repo-relative path (\`src/auth/token.ts\`, not "the token file"). Meshpoint links the item to those files, checks them in later checkouts, and shows the item when someone edits them. The command warns about paths it cannot find.
+- Name files by their repo-relative path (\`src/auth/token.ts\`, not "the token file"). Meshpoint links the item to those files, checks them in later checkouts, and shows the item when someone edits them. A file in another repository checked out next to this one is named from the parent directory (\`other-repo/src/file.ts\`); the item then shows when someone edits that file there. The command warns about paths it cannot find.
 - Prefer durable knowledge over moment-to-moment detail. Aim for 5 to 30 items; one \`status\` item at most.
 - No secrets, tokens, or credentials.
 

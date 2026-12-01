@@ -143,7 +143,11 @@ export class Tap {
       this.client(this.repo.branch).context(rel).catch(() => null),
       new Promise<null>((r) => setTimeout(() => r(null), EDIT_WAIT_MS)),
     ]);
-    const items = cached ? itemsForFile(cached.items, cached.verdicts, rel) : (ctx?.items ?? []);
+    // The project's own items come from the session-start cache when there is one; items of
+    // other projects that name this file only ever come from the origin.
+    const fetched = ctx?.items ?? [];
+    const own = cached ? itemsForFile(cached.items, cached.verdicts, rel) : fetched.filter((i) => !i.from_project);
+    const items = [...own, ...fetched.filter((i) => i.from_project)];
     return renderEditNotice(rel, items, ctx?.presence ?? [], this.now());
   }
 

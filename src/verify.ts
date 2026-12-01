@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
+import { isForeignRef } from "./refs.js";
 import path from "node:path";
 import type { Item, SightingResult } from "@meshpoint/sdk";
 
@@ -41,7 +42,10 @@ export function verifyItems(items: readonly Item[], root: string, opts: VerifyOp
   const out = new Map<string, Verdict>();
   let headKnown: boolean | null = null;
   for (const item of items) {
-    if (item.retracted || item.refs.length === 0) continue;
+    if (item.retracted) continue;
+    // Refs into another project cannot be checked from this checkout.
+    const refs = item.refs.filter((r) => !isForeignRef(r));
+    if (refs.length === 0) continue;
     if (now() - started > (opts.budgetMs ?? VERIFY_BUDGET_MS)) break;
     if (item.commit_sha) {
       if (headKnown === null) headKnown = git(["rev-parse", "HEAD"]) !== null;
@@ -50,12 +54,12 @@ export function verifyItems(items: readonly Item[], root: string, opts: VerifyOp
         continue;
       }
     }
-    if (item.refs.some((ref) => !exists(path.join(root, ref)))) {
+    if (refs.some((ref) => !exists(path.join(root, ref)))) {
       out.set(item.id, "stale");
       continue;
     }
     const since = new Date(item.created_at).toISOString();
-    const log = git(["log", "-1", "--format=%H", `--since=${since}`, "--", ...item.refs]);
+    const log = git(["log", "-1", "--format=%H", `--since=${since}`, "--", ...refs]);
     out.set(item.id, log === null || log.trim() === "" ? "verified" : "suspect");
   }
   return out;

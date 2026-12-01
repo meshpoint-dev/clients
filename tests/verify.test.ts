@@ -45,14 +45,18 @@ describe("verifyItems", () => {
       item("retracted", { refs: ["src/zzz.ts"], retracted: 1 }),
       // Written after the second commit: nothing changed since, so verified.
       item("recent", { refs: ["src/b.ts"], created_at: Date.parse("2026-01-03T00:00:00Z") }),
+      // Refs into another project are not checked here; an item with only those is left alone.
+      item("foreign", { refs: ["github.com--acme--api:src/zzz.ts"] }),
+      item("mixed", { refs: ["src/a.ts", "github.com--acme--api:src/zzz.ts"], commit_sha: first }),
     ];
     const verdicts = verifyItems(items, root, { git: gitRunner(root) });
-    expect(Object.fromEntries(verdicts)).toEqual({ ok: "verified", changed: "suspect", gone: "stale", future: "skipped", recent: "verified" });
+    expect(Object.fromEntries(verdicts)).toEqual({ ok: "verified", changed: "suspect", gone: "stale", future: "skipped", recent: "verified", mixed: "verified" });
     expect(sightings(verdicts)).toEqual([
       { id: "ok", result: "verified" },
       { id: "changed", result: "suspect" },
       { id: "gone", result: "stale" },
       { id: "recent", result: "verified" },
+      { id: "mixed", result: "verified" },
     ]);
   });
 

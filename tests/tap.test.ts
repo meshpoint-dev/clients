@@ -170,12 +170,14 @@ describe("claude code tap", () => {
     fetchImpl.mockImplementation(async (input: string | URL | Request) => {
       const url = String(input);
       calls.push({ method: "GET", url, body: undefined });
-      return Response.json({ items: [], presence: [{ agent: "codex", user: "alice", branch: "feature/x", paths: ["src/lock.ts"], updated_at: clock - 60_000 }] });
+      // The origin answers with an item of another project that names this file; it shows after the cached ones.
+      const foreign = { id: "f1aaaaaa", kind: "convention", title: "Lock files are owned by api", body: "Change src/lock.ts in api first.", from_project: "github.com--acme--api", refs: ["github.com--acme--web:src/lock.ts"] };
+      return Response.json({ items: [foreign], presence: [{ agent: "codex", user: "alice", branch: "feature/x", paths: ["src/lock.ts"], updated_at: clock - 60_000 }] });
     });
     const edit = JSON.parse(await runClaudeCodeTap(payload("PreToolUse", { tool_name: "Edit", tool_input: { file_path: "/repo/src/lock.ts" } }), d));
     expect(edit.hookSpecificOutput).toEqual({
       hookEventName: "PreToolUse",
-      additionalContext: "Meshpoint, src/lock.ts:\n- alice's codex edited this file 1m ago on feature/x.\n- [gotcha] Lock order: a before b",
+      additionalContext: "Meshpoint, src/lock.ts:\n- alice's codex edited this file 1m ago on feature/x.\n- [gotcha] Lock order: a before b\n- [convention] Lock files are owned by api: Change src/lock.ts in api first. (from acme/api)",
     });
     expect(calls.at(-1)?.url).toContain("/v1/context?project=github.com--acme--web&branch=master&path=src%2Flock.ts");
     expect(await runClaudeCodeTap(payload("PreToolUse", { tool_name: "Edit", tool_input: { file_path: "/repo/src/lock.ts" } }), d)).toBe("{}");

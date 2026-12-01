@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.12.0
+
+Refs may name a file in another repository. `items put` turns `other-repo/src/file.ts` (a checkout next to this one, named from the parent directory) and absolute paths inside another checkout into `<project>:<path>` refs; the platform then shows the item when someone edits that file in the other project, labelled `(from owner/repo)` in the edit notice. Verification skips refs into other projects. The checkpoint skill explains the form. Needs SDK 1.6.0.
+
 ## 1.11.0
 
 `meshpoint import sessions --with-turns` names the harness that produced each transcript on the upload (SDK 1.5.0 `agent`), so pi and Codex sessions no longer appear on the platform as the CLI. The Codex hooks file now sets `additionalContextLimit` only on the events that can carry context and asks for the 3 s SessionEnd timeout Codex allows; Codex printed a warning for each on every run. Run `meshpoint connect codex` again to rewrite the file. New maintainer script `npm run conformance`: one real session per installed harness (Claude Code, Codex) with the hooks against a local stand-in platform, checking that the harness accepted every hook answer and that recall and capture arrived. It catches the 1.10.1 Stop hook answer.
