@@ -6,14 +6,23 @@ import { installTapHooks, removeTapHooks, type ClaudeCodeSettings, type TapHookS
 import type { Environment } from "../config.js";
 
 export const CODEX_TAP_COMMAND = "meshpoint tap codex";
-// Codex truncates additionalContext at 2500 chars by default; a recall inject is up to ~12k.
-const CONTEXT_LIMIT = 100_000;
+// Codex truncates additionalContext at 2500 chars by default; a recall inject is up to ~12k. Only
+// the events that can carry additionalContext take the limit; Codex warns on every run otherwise.
+const CONTEXT = { additionalContextLimit: 100_000 };
+// Codex clamps the SessionEnd hook to 3 s and warns when the file asks for more.
+const SESSION_END_TIMEOUT_S = 3;
 
 export const CODEX_SPEC: TapHookSpec = {
   command: CODEX_TAP_COMMAND,
   // Codex matches apply_patch under the Edit|Write aliases; the hook reads the files out of the patch.
-  events: [{ event: "SessionStart" }, { event: "UserPromptSubmit" }, { event: "PreToolUse", matcher: "Edit|Write", timeout: 5 }, { event: "Stop" }, { event: "PreCompact" }, { event: "SessionEnd" }],
-  extra: { additionalContextLimit: CONTEXT_LIMIT },
+  events: [
+    { event: "SessionStart", extra: CONTEXT },
+    { event: "UserPromptSubmit", extra: CONTEXT },
+    { event: "PreToolUse", matcher: "Edit|Write", timeout: 5, extra: CONTEXT },
+    { event: "Stop" },
+    { event: "PreCompact" },
+    { event: "SessionEnd", timeout: SESSION_END_TIMEOUT_S },
+  ],
 };
 
 // Codex approves commands by prefix rules, not per skill; "allow" also runs them outside the

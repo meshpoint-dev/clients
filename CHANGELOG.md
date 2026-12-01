@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.11.0
+
+`meshpoint import sessions --with-turns` names the harness that produced each transcript on the upload (SDK 1.5.0 `agent`), so pi and Codex sessions no longer appear on the platform as the CLI. The Codex hooks file now sets `additionalContextLimit` only on the events that can carry context and asks for the 3 s SessionEnd timeout Codex allows; Codex printed a warning for each on every run. Run `meshpoint connect codex` again to rewrite the file. New maintainer script `npm run conformance`: one real session per installed harness (Claude Code, Codex) with the hooks against a local stand-in platform, checking that the harness accepted every hook answer and that recall and capture arrived. It catches the 1.10.1 Stop hook answer.
+
 ## 1.10.1
 
 The Claude Code and Codex `Stop` hook answered `{"decision":"continue"}` when no checkpoint was due. Claude Code's hook schema allows only `approve` or `block` there and reported a validation failure after every reply. The hook now answers `{}` like the other events; `block` with a reason when a checkpoint is due is unchanged.

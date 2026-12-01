@@ -132,6 +132,8 @@ npm run check
 npm run build && node dist/bin.js --help
 ```
 
+Hook conformance against the real harness binaries: `npm run build && npm run conformance` runs one short session per installed harness (Claude Code, Codex) with the hooks `meshpoint connect` installs, against a local stand-in for the platform, and checks that the harness accepted every hook answer and that recall and capture arrived. It spends one prompt per harness on your own harness login, so it is a script to run before a release rather than part of `npm test`. Codex runs in a throwaway `CODEX_HOME` holding a copy of your `auth.json`, removed afterwards; set `CONFORMANCE_CODEX_MODEL` if `gpt-5.6-sol` is not on your account.
+
 Publishing (maintainers, after `npm login`): `npm publish` in `../meshpoint-sdk`, then here. `prepublishOnly` runs the checks and the build; `publishConfig` tags prereleases `next`.
 
 ## License

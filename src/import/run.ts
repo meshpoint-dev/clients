@@ -279,7 +279,7 @@ export async function importSessions(opts: ImportOptions): Promise<ImportOutcome
       if (opts.withTurns) {
         const cutoff = now() - TURNS_WINDOW_DAYS * 86_400_000;
         for (const s of sessions.filter((x) => x.endedAt >= cutoff).slice(0, CAPTURE_SESSIONS_MAX)) {
-          const c = new MeshpointClient({ baseUrl: opts.config.baseUrl, token: opts.config.token, project, branch: s.branch ?? defaultBranch, session: s.id, flushMaxTurns: 200, ...(opts.fetch ? { fetch: opts.fetch } : {}), onError: (e) => result.errors.push(`${s.id.slice(0, 8)}: turns upload: ${e.message}`) });
+          const c = new MeshpointClient({ baseUrl: opts.config.baseUrl, token: opts.config.token, project, branch: s.branch ?? defaultBranch, session: s.id, agent: s.harness, flushMaxTurns: 200, ...(opts.fetch ? { fetch: opts.fetch } : {}), onError: (e) => result.errors.push(`${s.id.slice(0, 8)}: turns upload: ${e.message}`) });
           for (const e of s.entries) c.capture({ body: `[${e.role}] ${e.text}`, at: e.at || s.startedAt, ...(e.paths.length ? { paths: e.paths.map((p) => (root && path.isAbsolute(p) ? path.relative(root, p) : p)).filter((p) => p && !p.startsWith("..")) } : {}) });
           await c.close();
           uploaded.turns += s.entries.length;

@@ -202,6 +202,8 @@ describe("import run", () => {
     const captures = calls.filter((c) => c.url.endsWith("/v1/capture"));
     expect(captures.map((c) => c.body.session).sort()).toEqual(["s-ag", "s-cc", "s-codex", "s-pi", "ses_1"]);
     expect(captures.find((c) => c.body.session === "s-cc")?.body.branch).toBe("feature/x");
+    // Each upload names the harness that produced the transcript, not the CLI doing the upload.
+    expect(captures.map((c) => [c.body.session, c.body.agent]).sort()).toEqual([["s-ag", "antigravity"], ["s-cc", "claude-code"], ["s-codex", "codex"], ["s-pi", "pi"], ["ses_1", "opencode"]]);
   });
 
   it("uploads an edited proposal file exactly as reviewed with --apply --from", async () => {

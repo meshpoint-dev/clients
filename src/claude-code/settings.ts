@@ -26,6 +26,8 @@ export interface ManagedEvent {
   readonly matcher?: string;
   // Seconds the harness waits for the hook; the default suits network calls, edits get a short one.
   readonly timeout?: number;
+  // Extra handler fields for this event only, on top of the spec's.
+  readonly extra?: Readonly<Record<string, unknown>>;
 }
 
 export const EDIT_TOOLS_MATCHER = "Edit|Write|MultiEdit|NotebookEdit";
@@ -63,10 +65,10 @@ function withoutManaged(groups: readonly HookGroup[] | undefined): HookGroup[] {
 
 export function installTapHooks(settings: ClaudeCodeSettings, spec: TapHookSpec = CLAUDE_CODE_SPEC): ClaudeCodeSettings {
   const hooks: Record<string, readonly HookGroup[]> = { ...settings.hooks };
-  for (const { event, matcher, timeout } of spec.events) {
+  for (const { event, matcher, timeout, extra } of spec.events) {
     hooks[event] = [
       ...withoutManaged(hooks[event]),
-      { ...(matcher === undefined ? {} : { matcher }), hooks: [{ type: "command", command: spec.command, timeout: timeout ?? HOOK_TIMEOUT_S, ...spec.extra }] },
+      { ...(matcher === undefined ? {} : { matcher }), hooks: [{ type: "command", command: spec.command, timeout: timeout ?? HOOK_TIMEOUT_S, ...spec.extra, ...extra }] },
     ];
   }
   return { ...settings, hooks };

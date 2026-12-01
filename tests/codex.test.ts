@@ -49,10 +49,11 @@ describe("codex connect", () => {
     connectCodex({ remove: false, projectDir: dir });
     connectCodex({ remove: false, projectDir: dir });
     const hooks = JSON.parse(readFileSync(paths.hooks, "utf8"));
-    for (const event of ["SessionStart", "UserPromptSubmit", "Stop", "PreCompact", "SessionEnd"]) {
-      const handlers = hooks.hooks[event].flatMap((g: { hooks: unknown[] }) => g.hooks);
-      expect(handlers).toEqual([{ type: "command", command: CODEX_TAP_COMMAND, timeout: 30, additionalContextLimit: 100_000 }]);
-    }
+    const handlersOf = (event: string) => hooks.hooks[event].flatMap((g: { hooks: unknown[] }) => g.hooks);
+    for (const event of ["SessionStart", "UserPromptSubmit"]) expect(handlersOf(event)).toEqual([{ type: "command", command: CODEX_TAP_COMMAND, timeout: 30, additionalContextLimit: 100_000 }]);
+    // Codex warns on every run when Stop, PreCompact or SessionEnd carry a context limit, and clamps SessionEnd to 3 s.
+    for (const event of ["Stop", "PreCompact"]) expect(handlersOf(event)).toEqual([{ type: "command", command: CODEX_TAP_COMMAND, timeout: 30 }]);
+    expect(handlersOf("SessionEnd")).toEqual([{ type: "command", command: CODEX_TAP_COMMAND, timeout: 3 }]);
     expect(hooks.hooks.PreToolUse).toEqual([{ matcher: "Edit|Write", hooks: [{ type: "command", command: CODEX_TAP_COMMAND, timeout: 5, additionalContextLimit: 100_000 }] }]);
     expect(readFileSync(paths.rules, "utf8")).toContain('pattern = ["meshpoint", "items", "put"]');
     const skill = readFileSync(path.join(paths.skillDir, "SKILL.md"), "utf8");
