@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.14.0
+
+Convention checks, warn mode. `items put --item ... --check <glob> <pattern>` (or `check: {glob, pattern}` in the JSON form) attaches a rule to an item: the files it watches and a regular expression for the text that breaks it. The edit hook evaluates every check of the branch against the text about to be written (Edit new string, Write content, MultiEdit strings, notebook source, the added lines of a Codex patch) to a matching file and adds a warning line per rule that matches, on every edit, blocking nothing. Each warning counts as a `check` run in the hook health counts. The checkpoint skill explains when to add one. Needs SDK 1.8.0.
+
 ## 1.13.0
 
 Hook health. Every hook run is counted per project in `~/.local/state/meshpoint/health/`: the event, whether the platform answered in time, the time spent. The counts ride along with the next capture, so the platform learns about runs that failed open once it is reachable again. `meshpoint doctor` prints the last 24 hours (`hooks` line: runs per event, fail-opens, ms per run). Needs SDK 1.7.0.

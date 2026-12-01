@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { KINDS, MeshpointClient, type Item, type ItemInput, type Kind } from "@meshpoint/sdk";
+import { KINDS, MeshpointClient, type Check, type Item, type ItemInput, type Kind } from "@meshpoint/sdk";
 import type { Checkpoints } from "./checkpoints.js";
 import type { Config, RepoContext } from "./config.js";
 import { extractRefs, headSha } from "./refs.js";
@@ -19,6 +19,21 @@ export interface ItemDraft {
   key?: string;
   // Id prefixes (as shown in the inject) of items this one replaces.
   supersedes?: string[];
+  // Warn-mode rule for the edit hook: files matching glob, text matching pattern.
+  check?: Check;
+}
+
+const CHECK_MAX = 256;
+
+function withCheck(d: ItemDraft, i: number | string, glob: unknown, pattern: unknown): ItemDraft {
+  if (typeof glob !== "string" || !glob.trim() || glob.length > CHECK_MAX) throw new Error(`item ${i}: check glob must be 1-${CHECK_MAX} characters`);
+  if (typeof pattern !== "string" || !pattern || pattern.length > CHECK_MAX) throw new Error(`item ${i}: check pattern must be 1-${CHECK_MAX} characters`);
+  try {
+    new RegExp(pattern);
+  } catch {
+    throw new Error(`item ${i}: check pattern is not a valid regular expression`);
+  }
+  return { ...d, check: { glob: glob.trim(), pattern } };
 }
 
 const KEY_RE = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/;
@@ -48,8 +63,8 @@ function draft(i: number | string, kind: unknown, title: unknown, body: unknown)
   return { kind: kind as Kind, title: title.trim().slice(0, TITLE_MAX), body: body.trim().slice(0, BODY_MAX) };
 }
 
-// `--item <kind> <title> <body>`, repeated, each followed by optional `--key <key>` and
-// `--supersedes <id>[,<id>]` modifiers. Plain arguments: no JSON for a shell guard to object to.
+// `--item <kind> <title> <body>`, repeated, each followed by optional `--key <key>`,
+// `--supersedes <id>[,<id>]` and `--check <glob> <pattern>` modifiers. Plain arguments: no JSON for a shell guard to object to.
 export function parseItemArgs(args: readonly string[]): ItemDraft[] {
   const drafts: ItemDraft[] = [];
   for (let i = 0; i < args.length; i += 1) {
@@ -64,6 +79,9 @@ export function parseItemArgs(args: readonly string[]): ItemDraft[] {
     } else if (arg === "--supersedes" && last >= 0) {
       drafts[last] = withSupersedes(drafts[last] as ItemDraft, last, args[i + 1]);
       i += 1;
+    } else if (arg === "--check" && last >= 0) {
+      drafts[last] = withCheck(drafts[last] as ItemDraft, last, args[i + 1], args[i + 2]);
+      i += 2;
     } else throw new Error(`unexpected argument ${arg}`);
   }
   if (drafts.length === 0) throw new Error("no items");
@@ -86,6 +104,7 @@ export function parseItems(raw: string): ItemDraft[] {
     let d = draft(i, v.kind, v.title, v.body);
     if (v.key !== undefined && v.key !== "") d = withKey(d, i, v.key);
     if (v.supersedes !== undefined) d = withSupersedes(d, i, v.supersedes);
+    if (isRecord(v.check)) d = withCheck(d, i, v.check.glob, v.check.pattern);
     return d;
   });
 }

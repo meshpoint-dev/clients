@@ -40,6 +40,30 @@ export function toolFilePaths(input: Record<string, unknown> | undefined): strin
   return typeof command === "string" ? patchFilePaths(command).slice(0, PATCH_FILES_MAX) : [];
 }
 
+// The text an editing tool is about to write: Edit's new string, Write's content, every new
+// string of a MultiEdit, a notebook cell's new source, or the added lines of Codex's apply_patch.
+export function toolNewText(input: Record<string, unknown> | undefined): string {
+  if (!input) return "";
+  for (const key of ["new_string", "content", "new_source"]) {
+    const v = input[key];
+    if (typeof v === "string") return v;
+  }
+  if (Array.isArray(input.edits)) {
+    return input.edits
+      .map((e) => (typeof (e as { new_string?: unknown })?.new_string === "string" ? ((e as { new_string: string }).new_string as string) : ""))
+      .filter(Boolean)
+      .join("\n");
+  }
+  if (typeof input.command === "string" && input.command.includes("*** Begin Patch")) {
+    return input.command
+      .split("\n")
+      .filter((l) => l.startsWith("+") && !l.startsWith("+++"))
+      .map((l) => l.slice(1))
+      .join("\n");
+  }
+  return "";
+}
+
 export interface TapDeps {
   config: Config;
   repo: (cwd: string) => RepoContext | null;
@@ -106,8 +130,9 @@ export async function runClaudeCodeTap(payload: HookPayload, deps: TapDeps): Pro
     case "PreToolUse":
     case "PostToolUse": {
       const notices: string[] = [];
+      const newText = toolNewText(payload.tool_input);
       for (const file of toolFilePaths(payload.tool_input)) {
-        const text = await tap.edit(file);
+        const text = await tap.edit(file, newText);
         if (text) notices.push(text);
       }
       return notices.length > 0 ? JSON.stringify({ hookSpecificOutput: { hookEventName: event, additionalContext: notices.join("\n\n") } }) : "{}";

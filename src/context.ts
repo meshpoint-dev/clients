@@ -99,9 +99,9 @@ function age(ms: number): string {
 }
 
 // The notice injected around an edit, or "" when there is nothing to say.
-export function renderEditNotice(filePath: string, items: readonly Item[], presence: readonly Presence[], now: number): string {
-  if (items.length === 0 && presence.length === 0) return "";
-  const lines = [`Meshpoint, ${filePath}:`];
+export function renderEditNotice(filePath: string, items: readonly Item[], presence: readonly Presence[], now: number, warnings: readonly string[] = []): string {
+  if (items.length === 0 && presence.length === 0 && warnings.length === 0) return "";
+  const lines = [`Meshpoint, ${filePath}:`, ...warnings];
   for (const p of presence) lines.push(`- ${p.user}'s ${p.agent} edited this file ${age(now - p.updated_at)} on ${p.branch}.`);
   for (const i of items) lines.push(`- [${i.kind}] ${i.title}: ${i.body}${i.from_project ? ` (from ${projectLabel(i.from_project)})` : ""}`);
   return lines.join("\n");

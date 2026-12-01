@@ -101,10 +101,13 @@ const USAGE = `meshpoint <command>
   mcp [--cwd <dir>]                        stdio MCP server for clients without a hook: tools for recall,
                                            file context and item writes; the repository is the working
                                            directory
-  items put --item <kind> <title> <body> [--item ...]
+  items put --item <kind> <title> <body> [--key <slot>] [--supersedes <id>[,<id>]]
+            [--check <glob> <pattern>] [--item ...]
   items put --file <path> | items put < items.json
                                            write items for the current repo and branch; the file or
-                                           stdin form takes a JSON array of {kind, title, body}
+                                           stdin form takes a JSON array of {kind, title, body, key?,
+                                           supersedes?, check?}; a check makes the edit hook warn when
+                                           a change to a file matching glob contains the pattern
   items retract <id>...                    retract items on the current branch; an id may be a prefix
   items confirm <id>...                    confirm items on the current branch (counts toward their rank)
   context write [--file <path>]            write the session-start context (team knowledge, verification

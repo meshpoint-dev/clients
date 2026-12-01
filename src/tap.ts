@@ -1,6 +1,7 @@
 import path from "node:path";
 import { isExpired, MeshpointClient, MeshpointError, redact, type HookStats, type Item, type Presence, type RecallResponse } from "@meshpoint/sdk";
 import { committedConventions, type CommittedConventions } from "./agents-md.js";
+import { evaluateChecks, renderViolation } from "./checks.js";
 import type { Checkpoints } from "./checkpoints.js";
 import { SKILL_NAME } from "./claude-code/skill.js";
 import type { TranscriptEntry } from "./claude-code/transcript.js";
@@ -135,13 +136,29 @@ export class Tap {
 
   // The notice for one file about to be edited (or just edited), or "". Items come from the
   // session-start cache with the local verdicts; presence comes from the origin, briefly.
-  async edit(filePath: string): Promise<string> {
+  // `newText` is what the tool is about to write (the new string, the file content, the added
+  // lines of a patch); the checks of the branch's items run against it on every edit, while the
+  // item notice itself shows once per file and session.
+  async edit(filePath: string, newText = ""): Promise<string> {
     const rel = this.relative(filePath);
     if (!rel) return "";
     return this.timed("edit", async () => {
-      if (this.deps.cache && !this.deps.cache.firstEdit(this.deps.session, rel)) return { out: "", reached: true };
-      return this.notice(rel);
+      const warnings = newText ? this.checks(rel, newText) : [];
+      if (this.deps.cache && !this.deps.cache.firstEdit(this.deps.session, rel)) {
+        return { out: warnings.length > 0 ? renderEditNotice(rel, [], [], this.now(), warnings) : "", reached: true };
+      }
+      return this.notice(rel, warnings);
     });
+  }
+
+  // Warn-mode convention checks over the session-start items; each warning is counted as a
+  // `check` run so doctor and the project page show how often conventions were about to break.
+  private checks(rel: string, newText: string): string[] {
+    const cached = this.deps.cache?.loadRecall(this.deps.session);
+    if (!cached) return [];
+    const violations = evaluateChecks(cached.items, cached.verdicts, rel, newText, this.now());
+    for (let n = 0; n < violations.length; n += 1) this.deps.health?.record(this.repo.project, "check", true, 0, this.now());
+    return violations.map(renderViolation);
   }
 
   // The same notice on demand, every time it is asked for (the MCP tool).
@@ -151,7 +168,7 @@ export class Tap {
     return (await this.notice(rel)).out;
   }
 
-  private async notice(rel: string): Promise<Outcome<string>> {
+  private async notice(rel: string, warnings: readonly string[] = []): Promise<Outcome<string>> {
     const cached = this.deps.cache?.loadRecall(this.deps.session);
     const ctx = await Promise.race([
       this.client(this.repo.branch).context(rel).catch(() => null),
@@ -162,7 +179,7 @@ export class Tap {
     const fetched = ctx?.items ?? [];
     const own = cached ? itemsForFile(cached.items, cached.verdicts, rel) : fetched.filter((i) => !i.from_project);
     const items = [...own, ...fetched.filter((i) => i.from_project)];
-    return { out: renderEditNotice(rel, items, ctx?.presence ?? [], this.now()), reached: ctx !== null };
+    return { out: renderEditNotice(rel, items, ctx?.presence ?? [], this.now(), warnings), reached: ctx !== null };
   }
 
   async user(prompt: string): Promise<void> {

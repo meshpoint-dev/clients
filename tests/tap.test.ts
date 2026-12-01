@@ -128,6 +128,7 @@ describe("claude code tap", () => {
       { id: "g1aaaaaa", kind: "gotcha", title: "Lock order", body: "a before b", branch: "master", created_at: 2, confirmations: 0, retracted: 0, provenance: "", refs: ["src/lock.ts"], paths: [], commit_sha: "", state: "ok", verified_at: 0, stale_count: 0 },
       { id: "f1aaaaaa", kind: "fact", title: "Node 22", body: "ci pins it", branch: "master", created_at: 1, confirmations: 0, retracted: 0, provenance: "", refs: ["ci.yml"], paths: [], commit_sha: "", state: "ok", verified_at: 0, stale_count: 0 },
       { id: "s1aaaaaa", kind: "fact", title: "Server says suspect", body: "x", branch: "master", created_at: 1, confirmations: 0, retracted: 0, provenance: "", refs: [], paths: [], commit_sha: "", state: "suspect", verified_at: 0, stale_count: 0 },
+      { id: "c1aaaaaa", kind: "convention", title: "Use rg", body: "grep is slower.", branch: "master", created_at: 1, confirmations: 0, retracted: 0, provenance: "", refs: [], paths: [], commit_sha: "", state: "ok", verified_at: 0, stale_count: 0, check: { glob: "src/**/*.ts", pattern: "\\bgrep\\b" } },
       // Left out: an old todo nobody confirmed, and an item a newer one replaced, even if a cached blob carries them.
       { id: "t0aaaaaa", kind: "todo", title: "Old todo", body: "x", branch: "master", created_at: 1, confirmations: 0, retracted: 0, provenance: "", refs: [], paths: [], commit_sha: "", state: "ok", verified_at: 0, stale_count: 0, confirmed_at: 0 },
       { id: "r0aaaaaa", kind: "decision", title: "Replaced", body: "x", branch: "master", created_at: 1, confirmations: 0, retracted: 0, provenance: "", refs: [], paths: [], commit_sha: "", state: "superseded", superseded_by: "d1aaaaaa", verified_at: 0, stale_count: 0 },
@@ -144,11 +145,11 @@ describe("claude code tap", () => {
       instructionFiles: () => ["CLAUDE.md"],
     };
     const cache = new SessionCache(dir);
-    const d = deps({ fetch: fetchImpl as unknown as typeof fetch, local: () => local, cache });
+    const d = deps({ health: new Health(dir), fetch: fetchImpl as unknown as typeof fetch, local: () => local, cache });
     const out = JSON.parse(await runClaudeCodeTap(payload("SessionStart"), d));
     const text: string = out.hookSpecificOutput.additionalContext;
     expect(calls.find((c) => c.url.includes("/v1/recall"))?.url).toContain("budget=100000");
-    expect(text).toContain("## Team knowledge (3; first column is the item id, ? means a referenced file changed since)");
+    expect(text).toContain("## Team knowledge (4; first column is the item id, ? means a referenced file changed since)");
     expect(text).toContain("- d1aaaaaa [decision] Use KV: edge speed");
     expect(text).toContain("- g1aaaaaa? [gotcha] Lock order: a before b");
     expect(text).toContain("- s1aaaaaa? [fact] Server says suspect: x");
@@ -165,7 +166,7 @@ describe("claude code tap", () => {
       { id: "f1aaaaaa", result: "stale" },
     ]);
     expect(cache.loadRecall("s1")).toMatchObject({ project: "github.com--acme--web", branch: "master", verdicts: { d1aaaaaa: "verified", f1aaaaaa: "stale" } });
-    expect(cache.loadRecall("s1")?.items).toHaveLength(6);
+    expect(cache.loadRecall("s1")?.items).toHaveLength(7);
 
     // The edit hook: cached items for the file (not the stale one), presence from the origin, once per file.
     fetchImpl.mockImplementation(async (input: string | URL | Request) => {
@@ -183,6 +184,13 @@ describe("claude code tap", () => {
     expect(calls.at(-1)?.url).toContain("/v1/context?project=github.com--acme--web&branch=master&path=src%2Flock.ts");
     expect(await runClaudeCodeTap(payload("PreToolUse", { tool_name: "Edit", tool_input: { file_path: "/repo/src/lock.ts" } }), d)).toBe("{}");
     expect(await runClaudeCodeTap(payload("PreToolUse", { tool_name: "Write", tool_input: { file_path: "/elsewhere/x.ts" } }), d)).toBe("{}");
+    // Convention checks run on every edit, even after the file's notice was shown, and only on the new text.
+    const warned = JSON.parse(await runClaudeCodeTap(payload("PreToolUse", { tool_name: "Edit", tool_input: { file_path: "/repo/src/lock.ts", old_string: "a", new_string: "exec('grep -r x')" } }), d));
+    expect(warned.hookSpecificOutput.additionalContext).toBe('Meshpoint, src/lock.ts:\n- Convention check, Use rg: this change contains "grep". grep is slower.');
+    expect(await runClaudeCodeTap(payload("PreToolUse", { tool_name: "Edit", tool_input: { file_path: "/repo/src/lock.ts", old_string: "grep", new_string: "rg" } }), d)).toBe("{}");
+    const first = JSON.parse(await runClaudeCodeTap(payload("PreToolUse", { tool_name: "Write", tool_input: { file_path: "/repo/src/new.ts", content: "grep x" } }), d));
+    expect(first.hookSpecificOutput.additionalContext.split("\n").slice(0, 2)).toEqual(["Meshpoint, src/new.ts:", '- Convention check, Use rg: this change contains "grep". grep is slower.']);
+    expect((d.health as Health).recent("github.com--acme--web", clock).find((r) => r.event === "check")).toMatchObject({ fired: 2 });
     // Codex: files come out of the patch body.
     const patch = "*** Begin Patch\n*** Update File: src/kv.ts\n@@\n-a\n+b\n*** End Patch";
     const codex = JSON.parse(await runClaudeCodeTap(payload("PreToolUse", { tool_name: "apply_patch", tool_input: { command: patch } }), d));

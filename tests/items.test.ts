@@ -41,6 +41,13 @@ describe("items put", () => {
     expect(parseItems('[{"kind":"convention","title":"T","body":"B","key":"test-runner","supersedes":["abcd"]}]')).toEqual([{ kind: "convention", title: "T", body: "B", key: "test-runner", supersedes: ["abcd"] }]);
   });
 
+  it("takes --check glob pattern after an item, in arguments and in JSON, and rejects a bad pattern", () => {
+    expect(parseItemArgs(["--item", "convention", "Use rg", "not grep", "--check", "**/*.sh", "\\bgrep\\b"])).toEqual([{ kind: "convention", title: "Use rg", body: "not grep", check: { glob: "**/*.sh", pattern: "\\bgrep\\b" } }]);
+    expect(() => parseItemArgs(["--item", "convention", "T", "B", "--check", "*.ts", "("])).toThrow(/valid regular expression/);
+    expect(() => parseItemArgs(["--item", "convention", "T", "B", "--check", "", "x"])).toThrow(/check glob/);
+    expect(parseItems('[{"kind":"convention","title":"T","body":"B","check":{"glob":"*.py","pattern":"print\\\\("}}]')).toEqual([{ kind: "convention", title: "T", body: "B", check: { glob: "*.py", pattern: "print\\(" } }]);
+  });
+
   it("resolves supersedes prefixes against the branch before writing", async () => {
     const calls: { url: string; body: any }[] = [];
     const fetchImpl = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {

@@ -39,12 +39,13 @@ Each item is an object \`{"kind", "title", "body"}\`. \`kind\` is one of:
 - \`status\` and \`todo\` items leave recall on their own after 30 days without confirmation; the durable kinds stay until replaced or retracted.
 - Items under "Possibly stale" name a file that is gone from this checkout. Check whether each still holds; retract it or write a corrected item. Do not leave them.
 - Name files by their repo-relative path (\`src/auth/token.ts\`, not "the token file"). Meshpoint links the item to those files, checks them in later checkouts, and shows the item when someone edits them. A file in another repository checked out next to this one is named from the parent directory (\`other-repo/src/file.ts\`); the item then shows when someone edits that file there. The command warns about paths it cannot find.
+- A convention that a change can break gets a check: \`--check <glob> <pattern>\` after the \`--item\`, with the files it watches and a regular expression for the text that breaks it (\`--check '**/*.sh' '\\bgrep\\b'\` for "use rg, not grep"). The edit hook then warns whenever a change to a matching file contains that text. Only for rules a pattern can state; never for judgment calls.
 - Prefer durable knowledge over moment-to-moment detail. Aim for 5 to 30 items; one \`status\` item at most.
 - No secrets, tokens, or credentials.
 
 ## Procedure
 
-Run \`meshpoint items put\` once, one \`--item kind title body\` per item, each optionally followed by \`--supersedes <id>\` (the item it replaces) or \`--key <slot>\` (a stable slot such as \`test-runner\`; a later item with the same key replaces this one). Single-quote title and body and keep the single quote character out of them (write "do not", not "don't"). No JSON, no heredoc.
+Run \`meshpoint items put\` once, one \`--item kind title body\` per item, each optionally followed by \`--supersedes <id>\` (the item it replaces), \`--key <slot>\` (a stable slot such as \`test-runner\`; a later item with the same key replaces this one) or \`--check <glob> <pattern>\` (the rule the edit hook warns on). Single-quote title and body and keep the single quote character out of them (write "do not", not "don't"). No JSON, no heredoc.
 
 \`\`\`bash
 meshpoint items put \\
