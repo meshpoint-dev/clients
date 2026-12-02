@@ -118,7 +118,7 @@ The edit hook runs around file edits: Claude Code and Codex `PreToolUse` (Codex 
 
 A branch with no items and committed instruction files (`git ls-files` over CLAUDE.md, AGENTS.md, `.cursor/rules/*`, `.github/copilot-instructions.md`, `.kiro/steering/*.md` and friends) gets one nudge to run the `meshpoint-import` skill, which `connect` installs next to `meshpoint`.
 
-A checkpoint is due after 20 assistant replies or 60k chars of reply text since the later of the last checkpoint and the last nudge (`~/.local/state/meshpoint/nudges/<session>.json`). An ignored nudge is not repeated until the next pile. The benchmark behind this: one-shot items scored 0.67 resume correctness against 0.60 for a freeform summary and 0.32 for a transcript tail (ceiling 0.82).
+A checkpoint is due after 20 assistant replies or 60k chars of reply text since the later of the last checkpoint and the last nudge (`~/.local/state/meshpoint/nudges/<session>.json`). An ignored nudge is not repeated until the next pile. The nudge quotes up to three corrections the user typed since the last checkpoint (`src/corrections.ts`: a short prompt after a reply that opens with an objection such as "no,", "don't", "wrong", "wait" or carries one such as "it is still", "should be", "I never"), with the files the reply then touched, so the agent writes what the user meant; each one counts as a `correction` run in the health file. The benchmark behind this: one-shot items scored 0.67 resume correctness against 0.60 for a freeform summary and 0.32 for a transcript tail (ceiling 0.82).
 
 The project id is derived from `git remote get-url origin` (`host--owner--repo`); directories without an origin remote are ignored.
 

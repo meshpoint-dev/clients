@@ -40,6 +40,7 @@ Each item is an object \`{"kind", "title", "body"}\`. \`kind\` is one of:
 - Items under "Possibly stale" name a file that is gone from this checkout. Check whether each still holds; retract it or write a corrected item. Do not leave them.
 - Name files by their repo-relative path (\`src/auth/token.ts\`, not "the token file"). Meshpoint links the item to those files, checks them in later checkouts, and shows the item when someone edits them. A file in another repository checked out next to this one is named from the parent directory (\`other-repo/src/file.ts\`); the item then shows when someone edits that file there. The command warns about paths it cannot find.
 - A convention that a change can break gets a check: \`--check <glob> <pattern>\` after the \`--item\`, with the files it watches and a regular expression for the text that breaks it (\`--check '**/*.sh' '\\bgrep\\b'\` for "use rg, not grep"). The edit hook then warns whenever a change to a matching file contains that text. Only for rules a pattern can state; never for judgment calls.
+- The checkpoint nudge may quote corrections the user typed this session ("no, use rg", "it should be at meshpoint.dev"). Each one is knowledge the agent did not have: write what the user meant as a \`convention\` or \`gotcha\` that names the file it concerned, so the next session does not need the correction. Add a check when a pattern can state the rule.
 - Prefer durable knowledge over moment-to-moment detail. Aim for 5 to 30 items; one \`status\` item at most.
 - No secrets, tokens, or credentials.
 

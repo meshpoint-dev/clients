@@ -4,6 +4,7 @@ import { committedConventions, type CommittedConventions } from "./agents-md.js"
 import { evaluateChecks, renderViolation } from "./checks.js";
 import type { Checkpoints } from "./checkpoints.js";
 import { SKILL_NAME } from "./claude-code/skill.js";
+import { detectCorrections, isCorrection, renderCorrections } from "./corrections.js";
 import type { TranscriptEntry } from "./claude-code/transcript.js";
 import type { Config, RepoContext } from "./config.js";
 import type { Health } from "./health.js";
@@ -199,11 +200,29 @@ export class Tap {
 
   // The nudge to show the agent when a checkpoint is due, else null. Recording the nudge keeps an
   // ignored one from repeating on every reply.
+  // Corrections the user typed since the branch's last checkpoint ride along as quotes, so the
+  // agent writes what the user meant instead of what it remembers.
   nudge(entries: readonly TranscriptEntry[]): string | null {
+    this.countCorrection(entries);
     const due = this.deps.checkpoints.due(this.deps.session, this.repo.project, this.repo.branch, entries);
     if (!due) return null;
     this.deps.checkpoints.markNudge(this.deps.session, this.now());
-    return `${NUDGE_PREFIX} (${due.turns} replies since the last one). Run the ${SKILL_NAME} skill now, then continue.`;
+    const since = this.deps.checkpoints.lastCheckpoint(this.repo.project, this.repo.branch);
+    const corrections = renderCorrections(detectCorrections(entries, since), (p) => this.relative(p));
+    return `${NUDGE_PREFIX} (${due.turns} replies since the last one). ${corrections ? `${corrections} ` : ""}Run the ${SKILL_NAME} skill now, then continue.`;
+  }
+
+  // The prompt the latest reply answered counts once as a `correction` run when it reads as one,
+  // so doctor and the project page can say how often the user had to say it again.
+  private countCorrection(entries: readonly TranscriptEntry[]): void {
+    let i = entries.length - 1;
+    while (i >= 0 && entries[i]!.role === "assistant") i -= 1;
+    if (i < 1 || entries[i - 1]!.role !== "assistant" || !isCorrection(entries[i]!.text)) return;
+    try {
+      this.deps.health?.record(this.repo.project, "correction", true, 0, this.now());
+    } catch {
+      // A side record only.
+    }
   }
 
   // Session end and pre-compaction: send whatever is spooled now.

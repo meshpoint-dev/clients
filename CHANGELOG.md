@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.15.0
+
+Correction capture, phase 1. The Stop hook reads the user's prompts out of the transcript and marks the ones that read as a correction of the previous reply: a short prompt that opens with an objection ("no,", "don't", "wrong", "wait", "why did you", "I said") or carries one ("it is still", "it did not", "should be", "looks the same", "I never", "needs to be fixed"). The checkpoint nudge quotes the newest three typed since the branch's last checkpoint, with the files the reply then touched, and asks the agent to write what the user meant as a convention or gotcha; the checkpoint skill says the same. Each detected correction counts as a `correction` run in the hook health counts, so `meshpoint doctor` and the project page show how often someone had to say it again. Measured on one week of the maintainer's own sessions before shipping: 28 prompts flagged out of 215 short ones, 26 of them corrections. Harnesses whose transcript carries no user turns (OpenCode, OpenClaw) get the nudge without quotes.
+
 ## 1.14.0
 
 Convention checks, warn mode. `items put --item ... --check <glob> <pattern>` (or `check: {glob, pattern}` in the JSON form) attaches a rule to an item: the files it watches and a regular expression for the text that breaks it. The edit hook evaluates every check of the branch against the text about to be written (Edit new string, Write content, MultiEdit strings, notebook source, the added lines of a Codex patch) to a matching file and adds a warning line per rule that matches, on every edit, blocking nothing. Each warning counts as a `check` run in the hook health counts. The checkpoint skill explains when to add one. Needs SDK 1.8.0.

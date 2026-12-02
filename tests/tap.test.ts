@@ -318,6 +318,30 @@ describe("claude code tap", () => {
     expect(await runClaudeCodeTap(payload("Stop"), d)).toBe("{}");
   });
 
+  it("quotes the corrections typed since the last checkpoint in the nudge and counts each as a health run", async () => {
+    const health = new Health(dir);
+    const lines = replies(CHECKPOINT_TURNS).split("\n");
+    // The prompt before the last reply is a correction; the reply touched a file.
+    lines[lines.length - 2] = JSON.stringify({ type: "user", timestamp: stamp(-1000), message: { content: "no, use rg not grep" } });
+    lines[lines.length - 1] = JSON.stringify({
+      type: "assistant",
+      timestamp: stamp(-500),
+      message: { content: [{ type: "text", text: "Switching." }, { type: "tool_use", input: { file_path: "/repo/scripts/a.sh" } }] },
+    });
+    const d = deps({ health, harness: "claude-code", readTranscript: () => lines.join("\n") });
+    const out = JSON.parse(await runClaudeCodeTap(payload("Stop"), d));
+    expect(out.reason).toBe(
+      'Meshpoint checkpoint due (20 replies since the last one). 1 correction since the last checkpoint: "no, use rg not grep" (scripts/a.sh). Write what the user meant as a convention or gotcha with the file, so no one has to say it again. Run the meshpoint skill now, then continue.',
+    );
+    expect(health.recent("github.com--acme--web", clock).find((e) => e.event === "correction")).toEqual({ event: "correction", fired: 1, failed: 0, ms: 0 });
+    // A checkpoint written after the correction leaves it out of the next nudge.
+    d.checkpoints.markCheckpoint("github.com--acme--web", "master", clock - 100);
+    clock += 30_000;
+    const again = deps({ health, harness: "claude-code", readTranscript: () => `${lines.join("\n")}\n${replies(CHECKPOINT_TURNS)}`, checkpoints: d.checkpoints });
+    const next = JSON.parse(await runClaudeCodeTap(payload("Stop", { session_id: "s2" }), again));
+    expect(next.reason).not.toContain("correction");
+  });
+
   it("counts replies only after the branch's last checkpoint", async () => {
     const d = deps({ readTranscript: () => replies(CHECKPOINT_TURNS + 5) });
     d.checkpoints.markCheckpoint("github.com--acme--web", "master", clock - 1);
