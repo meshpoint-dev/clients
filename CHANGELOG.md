@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.16.0
+
+Usage counts for the platform's memory usage report. The session-start hook records an `inject` run with the tokens of team knowledge it injected; the edit hook records a `notice` run with the items it showed. Both ride with the hook health counts (SDK 1.9.0 `units`) and appear in `meshpoint doctor` next to the other events. The project page and the Monday digest sum them for the week.
+
 ## 1.15.0
 
 Correction capture, phase 1. The Stop hook reads the user's prompts out of the transcript and marks the ones that read as a correction of the previous reply: a short prompt that opens with an objection ("no,", "don't", "wrong", "wait", "why did you", "I said") or carries one ("it is still", "it did not", "should be", "looks the same", "I never", "needs to be fixed"). The checkpoint nudge quotes the newest three typed since the branch's last checkpoint, with the files the reply then touched, and asks the agent to write what the user meant as a convention or gotcha; the checkpoint skill says the same. Each detected correction counts as a `correction` run in the hook health counts, so `meshpoint doctor` and the project page show how often someone had to say it again. Measured on one week of the maintainer's own sessions before shipping: 28 prompts flagged out of 215 short ones, 26 of them corrections. Harnesses whose transcript carries no user turns (OpenCode, OpenClaw) get the nudge without quotes.

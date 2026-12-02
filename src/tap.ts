@@ -118,7 +118,9 @@ export class Tap {
         presence,
         new Promise<Presence[]>((r) => setTimeout(() => r([]), this.deps.presenceWaitMs ?? DEFAULT_PRESENCE_WAIT_MS)),
       ]);
-      let text = renderInject(this.repo, recall, teammates, this.now(), verdicts, this.deps.local?.committedConventions?.() ?? null);
+      const injected: InjectStats = { items: 0, tokens: 0 };
+      let text = renderInject(this.repo, recall, teammates, this.now(), verdicts, this.deps.local?.committedConventions?.() ?? null, injected);
+      if (injected.items > 0) this.deps.health?.record(this.repo.project, "inject", true, 0, this.now(), injected.tokens);
       const nudge = this.importNudge(recall);
       if (nudge) text = `${text || `# Meshpoint: ${this.repo.project} @ ${this.repo.branch}`}\n\n${nudge}`;
       await this.flush(false);
@@ -148,7 +150,9 @@ export class Tap {
       if (this.deps.cache && !this.deps.cache.firstEdit(this.deps.session, rel)) {
         return { out: warnings.length > 0 ? renderEditNotice(rel, [], [], this.now(), warnings) : "", reached: true };
       }
-      return this.notice(rel, warnings);
+      const shown = await this.notice(rel, warnings);
+      if (shown.items > 0) this.deps.health?.record(this.repo.project, "notice", true, 0, this.now(), shown.items);
+      return shown;
     });
   }
 
@@ -169,7 +173,7 @@ export class Tap {
     return (await this.notice(rel)).out;
   }
 
-  private async notice(rel: string, warnings: readonly string[] = []): Promise<Outcome<string>> {
+  private async notice(rel: string, warnings: readonly string[] = []): Promise<Outcome<string> & { items: number }> {
     const cached = this.deps.cache?.loadRecall(this.deps.session);
     const ctx = await Promise.race([
       this.client(this.repo.branch).context(rel).catch(() => null),
@@ -180,7 +184,7 @@ export class Tap {
     const fetched = ctx?.items ?? [];
     const own = cached ? itemsForFile(cached.items, cached.verdicts, rel) : fetched.filter((i) => !i.from_project);
     const items = [...own, ...fetched.filter((i) => i.from_project)];
-    return { out: renderEditNotice(rel, items, ctx?.presence ?? [], this.now(), warnings), reached: ctx !== null };
+    return { out: renderEditNotice(rel, items, ctx?.presence ?? [], this.now(), warnings), reached: ctx !== null, items: items.length };
   }
 
   async user(prompt: string): Promise<void> {
@@ -359,7 +363,13 @@ function estimateTokens(item: Pick<Item, "title" | "body">): number {
 // file is gone in this checkout) leave the list for a short section of their own; suspect items
 // (a referenced file changed since) stay, marked. Items the platform already marks suspect from
 // other checkouts carry the mark too.
-export function renderInject(repo: RepoContext, recall: RecallResponse, presence: Presence[], now: number, verdicts: ReadonlyMap<string, Verdict> = new Map(), committed: CommittedConventions | null = null): string {
+// What the inject carried, for the usage counts.
+export interface InjectStats {
+  items: number;
+  tokens: number;
+}
+
+export function renderInject(repo: RepoContext, recall: RecallResponse, presence: Presence[], now: number, verdicts: ReadonlyMap<string, Verdict> = new Map(), committed: CommittedConventions | null = null, stats?: InjectStats): string {
   if (recall.items.length === 0 && !recall.checkpoint && presence.length === 0) return "";
   const lines: string[] = [`# Meshpoint: ${repo.project} @ ${repo.branch}`];
   if (presence.length > 0) {
@@ -386,6 +396,10 @@ export function renderInject(repo: RepoContext, recall: RecallResponse, presence
     if (used + t > INJECT_BUDGET_TOKENS) break;
     live.push(i);
     used += t;
+  }
+  if (stats) {
+    stats.items = live.length;
+    stats.tokens = used;
   }
   if (live.length > 0 || inFile > 0) {
     const marked = live.some((i) => isSuspect(i, verdicts));

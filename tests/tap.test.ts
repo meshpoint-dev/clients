@@ -269,7 +269,9 @@ describe("claude code tap", () => {
     await runClaudeCodeTap(payload("SessionStart"), d);
     await runClaudeCodeTap(payload("PreToolUse", { tool_name: "Edit", tool_input: { file_path: "/repo/src/x.ts" } }), d);
     await runClaudeCodeTap(payload("PreToolUse", { tool_name: "Edit", tool_input: { file_path: "/repo/src/x.ts" } }), d);
+    // The one recalled item was injected: 12 estimated tokens ride as units.
     expect(health.recent(project, clock)).toEqual([
+      { event: "inject", fired: 1, failed: 0, ms: 0, units: 12 },
       { event: "start", fired: 1, failed: 0, ms: 0 },
       { event: "edit", fired: 2, failed: 0, ms: 0 },
     ]);
@@ -282,6 +284,7 @@ describe("claude code tap", () => {
     expect(health.recent(project, clock).find((r) => r.event === "reply")).toEqual({ event: "reply", fired: 1, failed: 1, ms: 0 });
     const failedSend = calls.filter((c) => c.url.endsWith("/v1/capture")).at(-1)!;
     expect(failedSend.body.hooks).toEqual([
+      { harness: "claude-code", event: "inject", fired: 1, failed: 0, ms: 0, units: 12 },
       { harness: "claude-code", event: "start", fired: 1, failed: 0, ms: 0 },
       { harness: "claude-code", event: "edit", fired: 2, failed: 0, ms: 0 },
       { harness: "claude-code", event: "prompt", fired: 1, failed: 0, ms: 0 },
@@ -292,6 +295,7 @@ describe("claude code tap", () => {
     await runClaudeCodeTap(payload("UserPromptSubmit", { prompt: "again" }), d);
     const sent = calls.filter((c) => c.url.endsWith("/v1/capture")).at(-1)!;
     expect(sent.body.hooks).toEqual([
+      { harness: "claude-code", event: "inject", fired: 1, failed: 0, ms: 0, units: 12 },
       { harness: "claude-code", event: "start", fired: 1, failed: 0, ms: 0 },
       { harness: "claude-code", event: "edit", fired: 2, failed: 0, ms: 0 },
       { harness: "claude-code", event: "prompt", fired: 1, failed: 0, ms: 0 },
