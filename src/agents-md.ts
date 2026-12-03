@@ -13,6 +13,10 @@ export const BLOCK_END = "<!-- meshpoint:conventions end -->";
 // The session-start context for a job that has no hook (CI, cloud agents): written per checkout, not committed.
 export const CONTEXT_START = "<!-- meshpoint:context start -->";
 export const CONTEXT_END = "<!-- meshpoint:context end -->";
+// The organization's team-wide block (GET /v1/org/agents-md), for a global AGENTS.md or CLAUDE.md;
+// it coexists with a project's conventions block in the same file.
+export const ORG_START = "<!-- meshpoint:org start -->";
+export const ORG_END = "<!-- meshpoint:org end -->";
 const ID_TAG = /<!--\s*mp:([A-Za-z0-9_-]{8,})\s*-->/g;
 const CLAUDE_IMPORT = /^@(?:\.\/)?AGENTS\.md\s*$/m;
 
@@ -81,6 +85,19 @@ export function exportConventions(items: readonly Item[], root: string, opts: Ex
   const changed = next !== existing;
   if (changed && !opts.check) writeFileSync(abs, next);
   return { file: rel, created: existing === null, changed, count: conventions.length };
+}
+
+// Writes the organization's block as the platform rendered it (markers included) into `file`, an
+// absolute path or one relative to the working directory: a global AGENTS.md lives outside any repo.
+export function exportOrgBlock(markdown: string, file: string, opts: { check?: boolean } = {}): { file: string; created: boolean; changed: boolean } {
+  const abs = path.resolve(file);
+  const existing = read(abs);
+  const block = markdown.trim();
+  if (!block.startsWith(ORG_START) || !block.endsWith(ORG_END)) throw new Error("the platform's answer is not a Meshpoint org block");
+  const next = applyBlock(existing, block, [ORG_START, ORG_END]);
+  const changed = next !== existing;
+  if (changed && !opts.check) writeFileSync(abs, next);
+  return { file, created: existing === null, changed };
 }
 
 // The inject text as a block for a checkout without hooks. Replaces an earlier block, leaves the

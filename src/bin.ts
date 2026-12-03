@@ -28,7 +28,7 @@ import { renderDoctor, runDoctor } from "./doctor.js";
 import { branchItems, confirmItems, parseItemArgs, parseItems, putItems, retractItems } from "./items.js";
 import { importOffer } from "./import/offer.js";
 import { applyProposalFile, DEFAULT_SINCE_DAYS, importSessions } from "./import/run.js";
-import { AGENTS_FILE, exportConventions, hasBlock, writeContext } from "./agents-md.js";
+import { AGENTS_FILE, exportConventions, exportOrgBlock, hasBlock, writeContext } from "./agents-md.js";
 import { connectMcp } from "./mcp/connect.js";
 import { McpServer } from "./mcp/server.js";
 import { MCP_INSTRUCTIONS, MCP_SERVER_NAME, meshpointTools } from "./mcp/tools.js";
@@ -114,6 +114,8 @@ const USAGE = `meshpoint <command>
                                            marks, teammates) as a marked block in AGENTS.md for a checkout
                                            without hooks: CI jobs and cloud agents. Not for committing
   export agents [--file <path>] [--check]  write the branch's conventions as a marked block in AGENTS.md
+                [--org [--generate]]       --org writes the organization's team-wide block instead (any
+                                           path; --generate asks the platform for a fresh one first)
                                            (or --file, repo-relative) for agents that read that file
                                            without a hook; the block is the only part touched, rerun to
                                            refresh. --check exits 1 when the block is out of date
@@ -134,6 +136,42 @@ function installedVersion(): string {
 }
 
 const DEFAULT_BASE_URL = "https://api.meshpoint.dev";
+
+interface OrgAgentsDoc {
+  status: "running" | "ready" | "failed";
+  markdown: string;
+  rules: number;
+  items_used: number;
+  projects: number;
+  generated_at: number | null;
+  error: string;
+}
+
+const ORG_AGENTS_WAIT_MS = 180_000;
+const ORG_AGENTS_POLL_MS = 3_000;
+
+// The organization's team-wide block, ready. With `generate` a fresh generation is started first (a
+// run already in progress is joined) and waited for; without one the last generated block is used.
+async function orgAgentsDoc(config: Config, generate: boolean): Promise<OrgAgentsDoc> {
+  const get = () => api<{ doc: OrgAgentsDoc | null }>(config.baseUrl, "GET", "/v1/org/agents-md", { token: config.token }).then((r) => r.doc);
+  if (generate) {
+    try {
+      await api(config.baseUrl, "POST", "/v1/org/agents-md", { token: config.token, body: {} });
+    } catch (err) {
+      if (!(err instanceof ApiError && err.status === 409)) throw err;
+    }
+  }
+  let doc = await get();
+  if (!doc) throw new Error("no team-wide AGENTS.md yet; run meshpoint export agents --org --generate (admin or owner), or press Generate on the Org page");
+  const until = Date.now() + ORG_AGENTS_WAIT_MS;
+  while (doc.status === "running") {
+    if (Date.now() > until) throw new Error("the generation is still running; try again in a minute");
+    await new Promise((r) => setTimeout(r, ORG_AGENTS_POLL_MS));
+    doc = (await get()) ?? doc;
+  }
+  if (doc.status === "failed") throw new Error(`the last generation failed: ${doc.error || "unknown error"}; run with --generate to try again`);
+  return doc;
+}
 
 async function requireConfig(): Promise<Config> {
   const config = loadConfig();
@@ -349,11 +387,20 @@ async function main(argv: string[]): Promise<number> {
     case "export": {
       if (rest[0] !== "agents") throw new Error("export supports: agents");
       const config = await requireConfig();
+      const file = flag(rest, "--file");
+      const check = rest.includes("--check");
+      if (rest.includes("--org")) {
+        const doc = await withAuth(config, (c) => orgAgentsDoc(c, rest.includes("--generate")));
+        const out = exportOrgBlock(doc.markdown, file ?? AGENTS_FILE, { check });
+        const when = doc.generated_at ? new Date(doc.generated_at).toLocaleString() : "just now";
+        const what = `${doc.rules} team-wide rule${doc.rules === 1 ? "" : "s"} from ${doc.projects} project${doc.projects === 1 ? "" : "s"}, generated ${when}`;
+        if (check) console.log(out.changed ? `${out.file} is out of date (${what}); run meshpoint export agents --org` : `${out.file} is up to date (${what})`);
+        else console.log(out.changed ? `${out.created ? "created" : "updated"} ${out.file}: ${what}.` : `${out.file} already up to date (${what})`);
+        return check && out.changed ? 1 : 0;
+      }
       const repo = repoContext(process.cwd());
       if (!repo) throw new Error("not inside a git repo with an origin remote");
-      const file = flag(rest, "--file");
       if (file !== undefined && (path.isAbsolute(file) || file.split(/[\\/]/).includes(".."))) throw new Error("--file is a path inside the repository");
-      const check = rest.includes("--check");
       const items = await withAuth(config, (c) => branchItems({ config: c, repo }));
       const out = exportConventions(items, repo.root, { ...(file ? { file } : {}), check });
       const what = `${out.count} convention${out.count === 1 ? "" : "s"} on ${repo.branch}`;
