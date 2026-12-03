@@ -1,4 +1,5 @@
 import { readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import path from "node:path";
 import { isExpired, type Item } from "@meshpoint/sdk";
 
@@ -135,6 +136,25 @@ export function committedConventions(root: string, harness: string): CommittedCo
   if (!AGENTS_MD_READERS.has(harness)) return null;
   const ids = blockIds(read(path.join(root, AGENTS_FILE)) ?? "");
   return ids.size > 0 ? { file: AGENTS_FILE, ids } : null;
+}
+
+// Where this harness already reads the organization's team principles block: the repository's
+// instruction file, or the user-level one (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`). Null when
+// nowhere, so the session-start context carries the block itself.
+export function committedPrinciples(root: string, harness: string, home = homedir()): string | null {
+  const candidates =
+    harness === "claude-code"
+      ? [path.join(root, "CLAUDE.md"), path.join(root, AGENTS_FILE), path.join(home, ".claude", "CLAUDE.md")]
+      : harness === "codex"
+        ? [path.join(root, AGENTS_FILE), path.join(home, ".codex", AGENTS_FILE)]
+        : AGENTS_MD_READERS.has(harness)
+          ? [path.join(root, AGENTS_FILE)]
+          : [];
+  for (const abs of candidates) {
+    const text = read(abs);
+    if (text && text.includes(ORG_START) && text.includes(ORG_END)) return abs.startsWith(root) ? path.relative(root, abs) : abs.startsWith(home) ? `~${abs.slice(home.length)}` : abs;
+  }
+  return null;
 }
 
 function read(abs: string): string | null {

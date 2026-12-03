@@ -1,6 +1,6 @@
 import path from "node:path";
 import { isExpired, MeshpointClient, MeshpointError, redact, type HookStats, type Item, type Presence, type RecallResponse } from "@meshpoint/sdk";
-import { committedConventions, type CommittedConventions } from "./agents-md.js";
+import { committedConventions, committedPrinciples, ORG_END, ORG_START, type CommittedConventions } from "./agents-md.js";
 import { evaluateChecks, renderViolation } from "./checks.js";
 import type { Checkpoints } from "./checkpoints.js";
 import { SKILL_NAME } from "./claude-code/skill.js";
@@ -20,6 +20,8 @@ export interface LocalChecks {
   verify(items: readonly Item[]): Map<string, Verdict>;
   instructionFiles(): string[];
   committedConventions?(): CommittedConventions | null;
+  // The file that already holds the organization's team principles block, or null.
+  committedPrinciples?(): string | null;
 }
 
 export function localChecks(root: string, harness?: string): LocalChecks {
@@ -28,6 +30,7 @@ export function localChecks(root: string, harness?: string): LocalChecks {
     verify: (items) => verifyItems(items, root, { git }),
     instructionFiles: () => instructionFiles(git),
     committedConventions: () => (harness ? committedConventions(root, harness) : null),
+    committedPrinciples: () => (harness ? committedPrinciples(root, harness) : null),
   };
 }
 
@@ -119,7 +122,7 @@ export class Tap {
         new Promise<Presence[]>((r) => setTimeout(() => r([]), this.deps.presenceWaitMs ?? DEFAULT_PRESENCE_WAIT_MS)),
       ]);
       const injected: InjectStats = { items: 0, tokens: 0 };
-      let text = renderInject(this.repo, recall, teammates, this.now(), verdicts, this.deps.local?.committedConventions?.() ?? null, injected);
+      let text = renderInject(this.repo, recall, teammates, this.now(), verdicts, this.deps.local?.committedConventions?.() ?? null, injected, this.deps.local?.committedPrinciples?.() ?? null);
       if (injected.items > 0) this.deps.health?.record(this.repo.project, "inject", true, 0, this.now(), injected.tokens);
       const nudge = this.importNudge(recall);
       if (nudge) text = `${text || `# Meshpoint: ${this.repo.project} @ ${this.repo.branch}`}\n\n${nudge}`;
@@ -369,9 +372,38 @@ export interface InjectStats {
   tokens: number;
 }
 
-export function renderInject(repo: RepoContext, recall: RecallResponse, presence: Presence[], now: number, verdicts: ReadonlyMap<string, Verdict> = new Map(), committed: CommittedConventions | null = null, stats?: InjectStats): string {
-  if (recall.items.length === 0 && !recall.checkpoint && presence.length === 0) return "";
+// The organization's team principles as last generated; platforms older than the field send none.
+export interface Principles {
+  markdown: string;
+  generated_at: number;
+}
+export type RecallWithPrinciples = RecallResponse & { principles?: Principles | null };
+
+// The block's lines for the context: markers and source-id comments gone, the heading kept.
+export function principlesLines(markdown: string): string[] {
+  return markdown
+    .split("\n")
+    .filter((l) => l.trim() !== ORG_START && l.trim() !== ORG_END)
+    .map((l) => l.replace(/\s*<!--\s*mp:[A-Za-z0-9_-]+\s*-->/g, "").trimEnd())
+    .join("\n")
+    .trim()
+    .split("\n");
+}
+
+export function renderInject(repo: RepoContext, recall: RecallWithPrinciples, presence: Presence[], now: number, verdicts: ReadonlyMap<string, Verdict> = new Map(), committed: CommittedConventions | null = null, stats?: InjectStats, principlesFile: string | null = null): string {
+  const principles = recall.principles ?? null;
+  if (recall.items.length === 0 && !recall.checkpoint && presence.length === 0 && !principles) return "";
   const lines: string[] = [`# Meshpoint: ${repo.project} @ ${repo.branch}`];
+  // The organization's principles come first in every repository, unless the harness already reads
+  // them from a committed or user-level instruction file.
+  if (principles) {
+    if (principlesFile) lines.push("", `Team principles: already in ${principlesFile}.`);
+    else {
+      const body = principlesLines(principles.markdown);
+      lines.push("", ...body);
+      if (stats) stats.tokens += Math.ceil(body.join("\n").length / 4);
+    }
+  }
   if (presence.length > 0) {
     lines.push("", "## Teammates active now");
     for (const p of presence) lines.push(`- ${p.user} (${p.agent}, ${age(now - p.updated_at)})${p.paths.length ? `: ${p.paths.join(", ")}` : ""}`);
@@ -399,7 +431,7 @@ export function renderInject(repo: RepoContext, recall: RecallResponse, presence
   }
   if (stats) {
     stats.items = live.length;
-    stats.tokens = used;
+    stats.tokens += used;
   }
   if (live.length > 0 || inFile > 0) {
     const marked = live.some((i) => isSuspect(i, verdicts));

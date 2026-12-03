@@ -1,9 +1,9 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Item } from "@meshpoint/sdk";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { applyBlock, BLOCK_END, BLOCK_START, blockIds, committedConventions, CONTEXT_END, CONTEXT_START, currentConventions, exportConventions, hasBlock, renderBlock, writeContext } from "../src/agents-md.js";
+import { applyBlock, BLOCK_END, BLOCK_START, blockIds, committedConventions, CONTEXT_END, CONTEXT_START, currentConventions, exportConventions, hasBlock, renderBlock, writeContext, committedPrinciples, ORG_END, ORG_START } from "../src/agents-md.js";
 import { renderInject } from "../src/tap.js";
 
 let root: string;
@@ -97,5 +97,41 @@ describe("committed conventions per harness", () => {
     const only = renderInject(repo, { ...recall, items: [item("a1234567")] }, [], 10, new Map(), { file: "AGENTS.md", ids: new Set(["a1234567"]) });
     expect(only).toContain("## Team knowledge (1 convention is in AGENTS.md)");
     expect(renderInject(repo, recall, [], 10)).toContain("a1234567");
+  });
+});
+
+describe("team principles at session start", () => {
+  const block = `${ORG_START}\n## Team principles\nThese principles hold in every repository of this organization.\n\n### Verification\n- Confirm an operation took effect by querying the resulting state. <!-- mp:a1 --> <!-- mp:b2 -->\n${ORG_END}`;
+  const repo = { project: "p", branch: "master", root: tmpdir() };
+  const empty = { project: "p", branch: "master", checkpoint: null, items: [], generated_at: 0, source: "kv" as const };
+
+  it("renders the block first, without markers or source ids, even for a repository with no memory", () => {
+    const stats = { items: 0, tokens: 0 };
+    const text = renderInject(repo, { ...empty, principles: { markdown: block, generated_at: 5 } }, [], 10, new Map(), null, stats);
+    expect(text.startsWith("# Meshpoint: p @ master\n\n## Team principles\nThese principles hold")).toBe(true);
+    expect(text).toContain("- Confirm an operation took effect by querying the resulting state.");
+    expect(text).not.toContain("mp:");
+    expect(text).not.toContain(ORG_START);
+    expect(stats.tokens).toBeGreaterThan(0);
+    expect(renderInject(repo, { ...empty, principles: null }, [], 10)).toBe("");
+  });
+
+  it("says where the block already is instead of repeating it", () => {
+    const text = renderInject(repo, { ...empty, principles: { markdown: block, generated_at: 5 } }, [], 10, new Map(), null, undefined, "CLAUDE.md");
+    expect(text).toContain("Team principles: already in CLAUDE.md.");
+    expect(text).not.toContain("Confirm an operation");
+  });
+
+  it("finds the committed or user-level file per harness", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "mp-princ-"));
+    const home = mkdtempSync(path.join(tmpdir(), "mp-home-"));
+    expect(committedPrinciples(dir, "claude-code", home)).toBeNull();
+    writeFileSync(path.join(dir, "CLAUDE.md"), `# Repo\n\n${block}\n`);
+    expect(committedPrinciples(dir, "claude-code", home)).toBe("CLAUDE.md");
+    expect(committedPrinciples(dir, "codex", home)).toBeNull();
+    mkdirSync(path.join(home, ".codex"));
+    writeFileSync(path.join(home, ".codex", "AGENTS.md"), block);
+    expect(committedPrinciples(dir, "codex", home)).toBe("~/.codex/AGENTS.md");
+    expect(committedPrinciples(dir, "antigravity", home)).toBeNull();
   });
 });
