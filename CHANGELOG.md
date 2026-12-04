@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.19.0
+
+Blocking convention checks and corrections that make a checkpoint due. `items put ... --check <glob> <pattern> --block` (or `check: {glob, pattern, block: true}` in the JSON form) marks a check an admin or owner wants enforced: in Claude Code the PreToolUse hook denies a matching edit with the convention, the matched text and the item id as the reason, so the agent rewrites the change; Codex and the other harnesses get the same line as a warning. The platform refuses a blocking check from a member. A blocked edit counts as a `check` run like a warning. Separately, the Stop hook now makes a checkpoint due after two corrections since the last checkpoint or nudge, before the twenty replies, so the mistake is written down while it is fresh; the nudge reads "2 corrections since the last one". Needs SDK 1.11.0.
+
 ## 1.16.0
 
 Usage counts for the platform's memory usage report. The session-start hook records an `inject` run with the tokens of team knowledge it injected; the edit hook records a `notice` run with the items it showed. Both ride with the hook health counts (SDK 1.9.0 `units`) and appear in `meshpoint doctor` next to the other events. The project page and the Monday digest sum them for the week.

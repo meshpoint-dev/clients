@@ -1,4 +1,5 @@
 import type { Checkpoints } from "../checkpoints.js";
+import { renderBlock, type Violation } from "../checks.js";
 import { patchFilePaths } from "../codex/transcript.js";
 import type { Config, RepoContext } from "../config.js";
 import type { Health } from "../health.js";
@@ -130,10 +131,17 @@ export async function runClaudeCodeTap(payload: HookPayload, deps: TapDeps): Pro
     case "PreToolUse":
     case "PostToolUse": {
       const notices: string[] = [];
+      const blocks: Violation[] = [];
       const newText = toolNewText(payload.tool_input);
       for (const file of toolFilePaths(payload.tool_input)) {
-        const text = await tap.edit(file, newText);
-        if (text) notices.push(text);
+        const verdict = await tap.editVerdict(file, newText);
+        if (verdict.notice) notices.push(verdict.notice);
+        blocks.push(...verdict.blocks);
+      }
+      // A blocking check denies the tool call before it runs; Claude Code reads the reason to the
+      // agent. Codex shares the protocol but not the decision field, so it gets the warning only.
+      if (event === "PreToolUse" && blocks.length > 0 && deps.harness !== "codex") {
+        return JSON.stringify({ hookSpecificOutput: { hookEventName: event, permissionDecision: "deny", permissionDecisionReason: renderBlock(blocks), ...(notices.length > 0 ? { additionalContext: notices.join("\n\n") } : {}) } });
       }
       return notices.length > 0 ? JSON.stringify({ hookSpecificOutput: { hookEventName: event, additionalContext: notices.join("\n\n") } }) : "{}";
     }

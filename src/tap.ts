@@ -1,8 +1,8 @@
 import path from "node:path";
 import { isExpired, MeshpointClient, MeshpointError, redact, type HookStats, type Item, type Presence, type RecallResponse } from "@meshpoint/sdk";
 import { committedConventions, committedPrinciples, ORG_END, ORG_START, type CommittedConventions } from "./agents-md.js";
-import { evaluateChecks, renderViolation } from "./checks.js";
-import type { Checkpoints } from "./checkpoints.js";
+import { evaluateChecks, renderViolation, type Violation } from "./checks.js";
+import { CHECKPOINT_CHARS, CHECKPOINT_TURNS, type Checkpoints } from "./checkpoints.js";
 import { SKILL_NAME } from "./claude-code/skill.js";
 import { detectCorrections, isCorrection, renderCorrections } from "./corrections.js";
 import type { TranscriptEntry } from "./claude-code/transcript.js";
@@ -146,10 +146,16 @@ export class Tap {
   // lines of a patch); the checks of the branch's items run against it on every edit, while the
   // item notice itself shows once per file and session.
   async edit(filePath: string, newText = ""): Promise<string> {
+    return (await this.editVerdict(filePath, newText)).notice;
+  }
+
+  // The notice plus the checks that deny this edit, for a harness whose hook can refuse one.
+  async editVerdict(filePath: string, newText = ""): Promise<{ notice: string; blocks: Violation[] }> {
     const rel = this.relative(filePath);
-    if (!rel) return "";
-    return this.timed("edit", async () => {
-      const warnings = newText ? this.checks(rel, newText) : [];
+    if (!rel) return { notice: "", blocks: [] };
+    const violations = newText ? this.checks(rel, newText) : [];
+    const warnings = violations.map(renderViolation);
+    const notice = await this.timed("edit", async () => {
       if (this.deps.cache && !this.deps.cache.firstEdit(this.deps.session, rel)) {
         return { out: warnings.length > 0 ? renderEditNotice(rel, [], [], this.now(), warnings) : "", reached: true };
       }
@@ -157,16 +163,17 @@ export class Tap {
       if (shown.items > 0) this.deps.health?.record(this.repo.project, "notice", true, 0, this.now(), shown.items);
       return shown;
     });
+    return { notice, blocks: violations.filter((v) => v.block) };
   }
 
-  // Warn-mode convention checks over the session-start items; each warning is counted as a
-  // `check` run so doctor and the project page show how often conventions were about to break.
-  private checks(rel: string, newText: string): string[] {
+  // Convention checks over the session-start items; each match is counted as a `check` run so
+  // doctor and the project page show how often conventions were about to break.
+  private checks(rel: string, newText: string): Violation[] {
     const cached = this.deps.cache?.loadRecall(this.deps.session);
     if (!cached) return [];
     const violations = evaluateChecks(cached.items, cached.verdicts, rel, newText, this.now());
     for (let n = 0; n < violations.length; n += 1) this.deps.health?.record(this.repo.project, "check", true, 0, this.now());
-    return violations.map(renderViolation);
+    return violations;
   }
 
   // The same notice on demand, every time it is asked for (the MCP tool).
@@ -216,7 +223,8 @@ export class Tap {
     this.deps.checkpoints.markNudge(this.deps.session, this.now());
     const since = this.deps.checkpoints.lastCheckpoint(this.repo.project, this.repo.branch);
     const corrections = renderCorrections(detectCorrections(entries, since), (p) => this.relative(p));
-    return `${NUDGE_PREFIX} (${due.turns} replies since the last one). ${corrections ? `${corrections} ` : ""}Run the ${SKILL_NAME} skill now, then continue.`;
+    const why = due.turns >= CHECKPOINT_TURNS || due.chars >= CHECKPOINT_CHARS ? `${due.turns} replies since the last one` : `${due.corrections} corrections since the last one`;
+    return `${NUDGE_PREFIX} (${why}). ${corrections ? `${corrections} ` : ""}Run the ${SKILL_NAME} skill now, then continue.`;
   }
 
   // The prompt the latest reply answered counts once as a `correction` run when it reads as one,

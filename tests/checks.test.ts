@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Item } from "@meshpoint/sdk";
-import { evaluateChecks, globToRegExp, matchesGlob, renderViolation } from "../src/checks.js";
+import { evaluateChecks, globToRegExp, matchesGlob, renderBlock, renderViolation } from "../src/checks.js";
 
 function item(id: string, over: Partial<Item> = {}): Item {
   return { id, branch: "master", kind: "convention", title: id, body: "b", created_at: 1, confirmations: 0, retracted: 0, provenance: "", refs: [], paths: [], commit_sha: "", state: "ok", verified_at: 0, stale_count: 0, key: "", superseded_by: "", confirmed_at: 0, ...over };
@@ -32,8 +32,12 @@ describe("convention checks", () => {
       item("nocheck"),
     ];
     const out = evaluateChecks(items, { stale: "stale" }, "scripts/run.sh", "set -e\ngrep -r foo .\n", 1000);
-    expect(out.map((v) => [v.item.id, v.match])).toEqual([["rg", "grep"]]);
+    expect(out.map((v) => [v.item.id, v.match, v.block])).toEqual([["rg", "grep", false]]);
     expect(renderViolation(out[0]!)).toBe('- Convention check, Use rg: this change contains "grep". grep is slower.');
+    const blocking = evaluateChecks([item("rgb", { title: "Use rg", body: "grep is slower.", check: { glob: "*.sh", pattern: "grep", block: true } }), item("two", { title: "No -r", body: "Walk with fd.", check: { glob: "*.sh", pattern: "-r", block: true } })], {}, "run.sh", "grep -r x", 1000);
+    expect(blocking.map((v) => v.block)).toEqual([true, true]);
+    expect(renderBlock(blocking)).toBe('Meshpoint blocked this edit. Convention check, Use rg: this change contains "grep". grep is slower. Rewrite the change to follow the convention; an admin can retract item rgb if it is wrong. 1 more check also matches.');
+    expect(renderBlock(blocking.slice(0, 1))).not.toContain("more check");
     expect(evaluateChecks(items, {}, "scripts/run.sh", "rg foo", 1000)).toEqual([]);
     const many = Array.from({ length: 7 }, (_, i) => item(`m${i}`, { check: { glob: "*", pattern: "x" } }));
     expect(evaluateChecks(many, {}, "a.txt", "x", 1000)).toHaveLength(5);

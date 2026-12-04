@@ -46,6 +46,12 @@ describe("items put", () => {
     expect(() => parseItemArgs(["--item", "convention", "T", "B", "--check", "*.ts", "("])).toThrow(/valid regular expression/);
     expect(() => parseItemArgs(["--item", "convention", "T", "B", "--check", "", "x"])).toThrow(/check glob/);
     expect(parseItems('[{"kind":"convention","title":"T","body":"B","check":{"glob":"*.py","pattern":"print\\\\("}}]')).toEqual([{ kind: "convention", title: "T", body: "B", check: { glob: "*.py", pattern: "print\\(" } }]);
+    // --block after a check marks it blocking; alone it is a usage error.
+    expect(parseItemArgs(["--item", "convention", "Use rg", "not grep", "--check", "*.sh", "grep", "--block"])).toEqual([{ kind: "convention", title: "Use rg", body: "not grep", check: { glob: "*.sh", pattern: "grep", block: true } }]);
+    expect(() => parseItemArgs(["--item", "convention", "T", "B", "--block"])).toThrow(/--block must follow --check/);
+    expect(parseItems('[{"kind":"convention","title":"T","body":"B","check":{"glob":"*.py","pattern":"x","block":true}}]')[0]!.check).toEqual({ glob: "*.py", pattern: "x", block: true });
+    expect(parseItems('[{"kind":"convention","title":"T","body":"B","check":{"glob":"*.py","pattern":"x","block":false}}]')[0]!.check).toEqual({ glob: "*.py", pattern: "x" });
+    expect(() => parseItems('[{"kind":"convention","title":"T","body":"B","check":{"glob":"*.py","pattern":"x","block":"yes"}}]')).toThrow(/check block/);
   });
 
   it("resolves supersedes prefixes against the branch before writing", async () => {

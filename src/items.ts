@@ -19,13 +19,13 @@ export interface ItemDraft {
   key?: string;
   // Id prefixes (as shown in the inject) of items this one replaces.
   supersedes?: string[];
-  // Warn-mode rule for the edit hook: files matching glob, text matching pattern.
+  // Rule for the edit hook: files matching glob, text matching pattern; block denies the edit.
   check?: Check;
 }
 
 const CHECK_MAX = 256;
 
-function withCheck(d: ItemDraft, i: number | string, glob: unknown, pattern: unknown): ItemDraft {
+function withCheck(d: ItemDraft, i: number | string, glob: unknown, pattern: unknown, block: unknown = undefined): ItemDraft {
   if (typeof glob !== "string" || !glob.trim() || glob.length > CHECK_MAX) throw new Error(`item ${i}: check glob must be 1-${CHECK_MAX} characters`);
   if (typeof pattern !== "string" || !pattern || pattern.length > CHECK_MAX) throw new Error(`item ${i}: check pattern must be 1-${CHECK_MAX} characters`);
   try {
@@ -33,7 +33,14 @@ function withCheck(d: ItemDraft, i: number | string, glob: unknown, pattern: unk
   } catch {
     throw new Error(`item ${i}: check pattern is not a valid regular expression`);
   }
-  return { ...d, check: { glob: glob.trim(), pattern } };
+  if (block !== undefined && typeof block !== "boolean") throw new Error(`item ${i}: check block must be true or false`);
+  return { ...d, check: { glob: glob.trim(), pattern, ...(block ? { block: true } : {}) } };
+}
+
+// `--block` after a check: the edit hook denies a matching edit instead of warning (admins and owners).
+function withBlock(d: ItemDraft, i: number): ItemDraft {
+  if (!d.check) throw new Error(`item ${i}: --block must follow --check`);
+  return { ...d, check: { ...d.check, block: true } };
 }
 
 const KEY_RE = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/;
@@ -64,7 +71,7 @@ function draft(i: number | string, kind: unknown, title: unknown, body: unknown)
 }
 
 // `--item <kind> <title> <body>`, repeated, each followed by optional `--key <key>`,
-// `--supersedes <id>[,<id>]` and `--check <glob> <pattern>` modifiers. Plain arguments: no JSON for a shell guard to object to.
+// `--supersedes <id>[,<id>]` and `--check <glob> <pattern> [--block]` modifiers. Plain arguments: no JSON for a shell guard to object to.
 export function parseItemArgs(args: readonly string[]): ItemDraft[] {
   const drafts: ItemDraft[] = [];
   for (let i = 0; i < args.length; i += 1) {
@@ -82,6 +89,8 @@ export function parseItemArgs(args: readonly string[]): ItemDraft[] {
     } else if (arg === "--check" && last >= 0) {
       drafts[last] = withCheck(drafts[last] as ItemDraft, last, args[i + 1], args[i + 2]);
       i += 2;
+    } else if (arg === "--block" && last >= 0) {
+      drafts[last] = withBlock(drafts[last] as ItemDraft, last);
     } else throw new Error(`unexpected argument ${arg}`);
   }
   if (drafts.length === 0) throw new Error("no items");
@@ -104,7 +113,7 @@ export function parseItems(raw: string): ItemDraft[] {
     let d = draft(i, v.kind, v.title, v.body);
     if (v.key !== undefined && v.key !== "") d = withKey(d, i, v.key);
     if (v.supersedes !== undefined) d = withSupersedes(d, i, v.supersedes);
-    if (isRecord(v.check)) d = withCheck(d, i, v.check.glob, v.check.pattern);
+    if (isRecord(v.check)) d = withCheck(d, i, v.check.glob, v.check.pattern, v.check.block);
     return d;
   });
 }

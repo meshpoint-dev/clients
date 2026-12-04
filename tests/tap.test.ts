@@ -197,6 +197,42 @@ describe("claude code tap", () => {
     expect(codex.hookSpecificOutput.additionalContext).toContain("[decision] Use KV: edge speed");
   });
 
+  it("denies an edit a blocking check matches in Claude Code, warns in Codex and after the fact", async () => {
+    const items = [
+      { id: "b1aaaaaa", kind: "convention", title: "Use rg", body: "grep is slower.", branch: "master", created_at: 1, confirmations: 0, retracted: 0, provenance: "", refs: [], paths: [], commit_sha: "", state: "ok", verified_at: 0, stale_count: 0, check: { glob: "src/**/*.ts", pattern: "\\bgrep\\b", block: true } },
+      { id: "w1aaaaaa", kind: "convention", title: "No console.log", body: "Use the logger.", branch: "master", created_at: 1, confirmations: 0, retracted: 0, provenance: "", refs: [], paths: [], commit_sha: "", state: "ok", verified_at: 0, stale_count: 0, check: { glob: "src/**/*.ts", pattern: "console\\.log" } },
+    ];
+    const fetchImpl = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.includes("/v1/recall")) return Response.json({ project: "p", branch: "master", checkpoint: null, items, generated_at: clock, source: "kv" });
+      if (url.includes("/v1/presence")) return Response.json({ presence: [] });
+      if (url.includes("/v1/context")) return Response.json({ items: [], presence: [] });
+      return Response.json({ applied: 0 }, { status: 202 });
+    });
+    const health = new Health(dir);
+    const d = deps({ health, fetch: fetchImpl as unknown as typeof fetch, cache: new SessionCache(dir), local: () => ({ verify: () => new Map(), instructionFiles: () => [] }) });
+    await runClaudeCodeTap(payload("SessionStart"), d);
+    const edit = (tool_input: Record<string, unknown>, extra: Record<string, unknown> = {}) => runClaudeCodeTap(payload("PreToolUse", { tool_name: "Edit", tool_input, ...extra }), d);
+    const denied = JSON.parse(await edit({ file_path: "/repo/src/a.ts", old_string: "x", new_string: "grep('x'); console.log(1)" }));
+    expect(denied.hookSpecificOutput).toEqual({
+      hookEventName: "PreToolUse",
+      permissionDecision: "deny",
+      permissionDecisionReason: 'Meshpoint blocked this edit. Convention check, Use rg: this change contains "grep". grep is slower. Rewrite the change to follow the convention; an admin can retract item b1aaaaaa if it is wrong.',
+      additionalContext: 'Meshpoint, src/a.ts:\n- Convention check, Use rg: this change contains "grep". grep is slower.\n- Convention check, No console.log: this change contains "console.log". Use the logger.',
+    });
+    // The warn-only check alone never denies.
+    const warned = JSON.parse(await edit({ file_path: "/repo/src/a.ts", old_string: "x", new_string: "console.log(1)" }));
+    expect(warned.hookSpecificOutput.permissionDecision).toBeUndefined();
+    expect(warned.hookSpecificOutput.additionalContext).toContain("No console.log");
+    // After the tool ran there is nothing to deny; a Codex hook has no decision field.
+    const after = JSON.parse(await runClaudeCodeTap(payload("PostToolUse", { tool_name: "Edit", tool_input: { file_path: "/repo/src/a.ts", old_string: "x", new_string: "grep('x')" } }), d));
+    expect(after.hookSpecificOutput.permissionDecision).toBeUndefined();
+    const codex = JSON.parse(await runClaudeCodeTap(payload("PreToolUse", { tool_name: "Edit", tool_input: { file_path: "/repo/src/a.ts", old_string: "x", new_string: "grep('x')" } }), { ...d, harness: "codex" }));
+    expect(codex.hookSpecificOutput.permissionDecision).toBeUndefined();
+    expect(codex.hookSpecificOutput.additionalContext).toContain("Use rg");
+    expect(health.recent("github.com--acme--web", clock).find((r) => r.event === "check")).toMatchObject({ fired: 5 });
+  });
+
   it("nudges an import once on an empty branch with committed instruction files, and records touched paths on Stop", async () => {
     const fetchImpl = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       const url = String(input);
@@ -344,6 +380,25 @@ describe("claude code tap", () => {
     const again = deps({ health, harness: "claude-code", readTranscript: () => `${lines.join("\n")}\n${replies(CHECKPOINT_TURNS)}`, checkpoints: d.checkpoints });
     const next = JSON.parse(await runClaudeCodeTap(payload("Stop", { session_id: "s2" }), again));
     expect(next.reason).not.toContain("correction");
+  });
+
+  it("makes a checkpoint due after two corrections, long before the reply count would", async () => {
+    const lines = replies(4).split("\n");
+    lines[2] = JSON.stringify({ type: "user", timestamp: stamp(-3000), message: { content: "no, use rg not grep" } });
+    lines[6] = JSON.stringify({ type: "user", timestamp: stamp(-1000), message: { content: "wrong, the script runs on CI" } });
+    const health = new Health(dir);
+    const d = deps({ health, harness: "claude-code", readTranscript: () => lines.join("\n") });
+    const out = JSON.parse(await runClaudeCodeTap(payload("Stop"), d));
+    expect(out.decision).toBe("block");
+    expect(out.reason).toBe(
+      'Meshpoint checkpoint due (2 corrections since the last one). 2 corrections since the last checkpoint: "no, use rg not grep" · "wrong, the script runs on CI". Write what the user meant as a convention or gotcha with the file, so no one has to say it again. Run the meshpoint skill now, then continue.',
+    );
+    // One correction, or the same two after the nudge, is not enough.
+    expect(await runClaudeCodeTap(payload("Stop", { stop_hook_active: true }), d)).toBe("{}");
+    expect(await runClaudeCodeTap(payload("Stop"), d)).toBe("{}");
+    const one = replies(4).split("\n");
+    one[2] = JSON.stringify({ type: "user", timestamp: stamp(-3000), message: { content: "no, use rg not grep" } });
+    expect(await runClaudeCodeTap(payload("Stop", { session_id: "s3" }), deps({ harness: "claude-code", readTranscript: () => one.join("\n") }))).toBe("{}");
   });
 
   it("counts replies only after the branch's last checkpoint", async () => {

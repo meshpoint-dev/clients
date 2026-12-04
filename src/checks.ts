@@ -1,9 +1,9 @@
 import { isExpired, type Check, type Item } from "@meshpoint/sdk";
 import type { Verdict } from "./verify.js";
 
-// Convention checks, warn mode: an item's `check` names the files it watches (a glob) and the text
-// that breaks it (a regular expression). The edit hook evaluates the rule against the text about
-// to be written and warns; nothing is blocked.
+// Convention checks: an item's `check` names the files it watches (a glob) and the text that
+// breaks it (a regular expression). The edit hook evaluates the rule against the text about to be
+// written and warns; a check an admin marked `block` denies the edit where the harness allows it.
 export const CHECK_MATCH_CHARS = 60;
 const CHECKS_MAX = 5;
 
@@ -11,6 +11,8 @@ export interface Violation {
   item: Item;
   // The first stretch of the new text the pattern matched, cut to CHECK_MATCH_CHARS.
   match: string;
+  // The check denies the edit instead of warning.
+  block: boolean;
 }
 
 // `**` crosses directories, `*` and `?` stay inside one, `{a,b}` lists alternatives. A glob
@@ -68,7 +70,7 @@ export function evaluateChecks(items: readonly Item[], verdicts: Readonly<Record
     const re = compile(item.check);
     const m = re?.exec(newText);
     if (!m) continue;
-    out.push({ item, match: (m[0] || newText.slice(m.index, m.index + CHECK_MATCH_CHARS)).replace(/\s+/g, " ").slice(0, CHECK_MATCH_CHARS) });
+    out.push({ item, match: (m[0] || newText.slice(m.index, m.index + CHECK_MATCH_CHARS)).replace(/\s+/g, " ").slice(0, CHECK_MATCH_CHARS), block: item.check.block === true });
     if (out.length === CHECKS_MAX) break;
   }
   return out;
@@ -76,4 +78,11 @@ export function evaluateChecks(items: readonly Item[], verdicts: Readonly<Record
 
 export function renderViolation(v: Violation): string {
   return `- Convention check, ${v.item.title}: this change contains "${v.match}". ${v.item.body}`;
+}
+
+// The reason a denied edit carries: the convention, the text that broke it, and what to do.
+export function renderBlock(blocks: readonly Violation[]): string {
+  const first = blocks[0]!;
+  const more = blocks.length > 1 ? ` ${blocks.length - 1} more check${blocks.length > 2 ? "s" : ""} also match${blocks.length > 2 ? "" : "es"}.` : "";
+  return `Meshpoint blocked this edit. Convention check, ${first.item.title}: this change contains "${first.match}". ${first.item.body} Rewrite the change to follow the convention; an admin can retract item ${first.item.id} if it is wrong.${more}`;
 }
