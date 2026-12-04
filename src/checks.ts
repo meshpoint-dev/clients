@@ -24,8 +24,10 @@ export function globToRegExp(glob: string): RegExp {
     if (c === "*") {
       if (glob[i + 1] === "*") {
         i += 1;
-        if (glob[i + 1] === "/") i += 1;
-        out += "(?:.*/)?";
+        if (glob[i + 1] === "/") {
+          i += 1;
+          out += "(?:.*/)?";
+        } else out += ".*";
       } else out += "[^/]*";
     } else if (c === "?") out += "[^/]";
     else if (c === "{") {

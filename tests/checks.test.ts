@@ -17,6 +17,10 @@ describe("convention checks", () => {
     expect(matchesGlob("src/**/*.ts", "src/a.ts")).toBe(true);
     expect(matchesGlob("**/*.{ts,tsx}", "web/x.tsx")).toBe(true);
     expect(matchesGlob("**/*.{ts,tsx}", "web/x.js")).toBe(false);
+    // A trailing ** takes everything beneath, files included.
+    expect(matchesGlob("scripts/**", "scripts/smoke.sh")).toBe(true);
+    expect(matchesGlob("scripts/**", "scripts/a/b.sh")).toBe(true);
+    expect(matchesGlob("scripts/**", "script/x.sh")).toBe(false);
     expect(matchesGlob("src/?.ts", "src/a.ts")).toBe(true);
     expect(matchesGlob("src/a.ts", "src/a+ts")).toBe(false);
     expect(globToRegExp("a.{b").test("a.{b")).toBe(true);
