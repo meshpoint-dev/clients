@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Checkpoints } from "../src/checkpoints.js";
-import { confirmItems, parseItemArgs, parseItems, putItems, retractItems } from "../src/items.js";
+import { blameItem, confirmItems, parseItemArgs, parseItems, putItems, renderBlame, renderWhy, retractItems, whyPath } from "../src/items.js";
 import { Touched } from "../src/touched.js";
 
 let dir: string;
@@ -138,5 +138,62 @@ describe("items put", () => {
     expect(await retractItems(["aaaa1", "bbbb"], deps)).toEqual({ retracted: ["aaaa1111-x", "bbbb3333-z"] });
     expect(calls[0]?.url).toContain("fresh=1");
     expect(calls.filter((c) => c.url.endsWith("/v1/retract")).map((c) => c.body.id)).toEqual(["aaaa1111-x", "bbbb3333-z"]);
+  });
+});
+
+describe("why and blame", () => {
+  const base = { branch: "master", created_at: 1_000_000, confirmations: 0, retracted: 0, paths: [], commit_sha: "", state: "live", verified_at: 0, stale_count: 0, key: "", superseded_by: "", confirmed_at: 0 };
+  const items = [
+    { ...base, id: "aaaa1111-x", kind: "gotcha", title: "Rotated logs", body: "write under var/", refs: ["src/log.ts"], provenance: JSON.stringify({ agent: "github-review", user: "", github: "cmptr", url: "https://github.com/acme/web/pull/3#r1", pr: 3, line: 12 }) },
+    { ...base, id: "bbbb2222-y", kind: "decision", title: "Use KV", body: "edge speed", refs: [], paths: ["src/log.ts", "src/kv.ts"], provenance: JSON.stringify({ agent: "cli-ann", user: "u_ann" }), commit_sha: "abcdef0123456789", confirmations: 2, verified_at: 900_000, key: "store" },
+    { ...base, id: "cccc3333-z", kind: "fact", title: "Old", body: "gone", refs: ["src/log.ts"], provenance: "{}", state: "superseded", superseded_by: "aaaa1111-x" },
+    { ...base, id: "dddd4444-w", kind: "convention", title: "No console.log", body: "use the logger", refs: ["src/other.ts"], provenance: JSON.stringify({ agent: "import:codex", user: "u_bo" }), check: { glob: "src/**", pattern: "console\\.log", block: true } },
+  ];
+  const deps = () => {
+    const fetchImpl = vi.fn(async (input: string | URL | Request) => {
+      expect(String(input)).toContain("/v1/recall");
+      return Response.json({ project: "p", branch: "master", checkpoint: null, items, generated_at: 1, source: "do" });
+    });
+    return { config: { baseUrl: "https://api.test", token: "tok" }, repo: { project: "p", branch: "master", root: "/repo" }, fetch: fetchImpl as unknown as typeof fetch };
+  };
+
+  it("lists items that name the file, then items written while it was edited, skipping superseded ones", async () => {
+    const r = await whyPath("src/log.ts", deps());
+    expect(r.path).toBe("src/log.ts");
+    expect(r.refs.map((i) => i.id)).toEqual(["aaaa1111-x"]);
+    expect(r.edited.map((i) => i.id)).toEqual(["bbbb2222-y"]);
+    const text = renderWhy(r, 1_000_000 + 3 * 86_400_000);
+    expect(text).toBe(
+      [
+        "src/log.ts: 2 items on master",
+        "- aaaa1111 [gotcha] Rotated logs — write under var/ (@cmptr in a GitHub review, 3d ago)",
+        "",
+        "Written while this file was being edited:",
+        "- bbbb2222 [decision] Use KV — edge speed (u_ann via cli-ann, 3d ago)",
+      ].join("\n"),
+    );
+    expect(renderWhy(await whyPath("./src/none.ts", deps()))).toBe("src/none.ts: no items on master name it or were written while it was being edited.");
+  });
+
+  it("blames one item by prefix with its full provenance", async () => {
+    await expect(blameItem("zzzz", deps())).rejects.toThrow(/no item on master/);
+    const item = await blameItem("bbbb", deps());
+    const text = renderBlame(item, 1_000_000 + 2 * 3_600_000);
+    expect(text.split("\n")).toEqual([
+      "bbbb2222-y [decision] Use KV",
+      "edge speed",
+      "",
+      "by: u_ann via cli-ann",
+      "when: 1970-01-01T00:16:40.000Z (2h ago) at abcdef0",
+      "branch: master · key store",
+      "state: live, 2 confirmations, verified 2h ago",
+      "edited then: src/log.ts, src/kv.ts",
+    ]);
+    const review = renderBlame(await blameItem("aaaa", deps()), 1_000_000);
+    expect(review).toContain("by: @cmptr in a GitHub review");
+    expect(review).toContain("review: https://github.com/acme/web/pull/3#r1 (PR #3, line 12)");
+    const imported = renderBlame(await blameItem("dddd", deps()), 1_000_000);
+    expect(imported).toContain("by: imported from codex by u_bo");
+    expect(imported).toContain("check: src/** must not match console\\.log (blocks)");
   });
 });

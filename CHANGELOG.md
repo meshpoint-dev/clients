@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.21.0
+
+`meshpoint why <path>` lists the branch's items about one file: those whose refs name it, then those written while it was being edited. `meshpoint blame <id>` prints one item's provenance: who wrote it, from which agent or review, when and at which commit, with its refs, state, confirmations and check. Both take `--json`.
+
 ## 1.20.0
 
 The session-start block carries a budget line under its header: `Budget: 14 items, ~1,900 tokens; CLAUDE.md ~4,200 tokens.` The item count and tokens are what Meshpoint injected; each committed instruction file is listed with its own size, so the cost of memory sits next to the cost of the rules the harness reads on every turn.

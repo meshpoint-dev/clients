@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import path from "node:path";
 import { KINDS, MeshpointClient, type Check, type Item, type ItemInput, type Kind } from "@meshpoint/sdk";
 import type { Checkpoints } from "./checkpoints.js";
 import type { Config, RepoContext } from "./config.js";
@@ -207,4 +208,115 @@ export async function retractItems(prefixes: readonly string[], deps: ItemDeps):
     if ((await client.retract(id)).found) retracted.push(id);
   }
   return { retracted };
+}
+
+// `meshpoint why <path>`: the branch's items about one file. Those whose refs name it come first;
+// then those written while it was being edited (the item's paths). Superseded and dropped items
+// are left out; retracted ones never reach recall.
+export interface WhyResult {
+  path: string;
+  branch: string;
+  refs: Item[];
+  edited: Item[];
+}
+
+export async function whyPath(target: string, deps: ItemDeps): Promise<WhyResult> {
+  const rel = repoRelative(deps.repo.root, target);
+  const items = (await branchItems(deps)).filter((i) => i.state !== "superseded" && i.state !== "dropped");
+  return {
+    path: rel,
+    branch: deps.repo.branch,
+    refs: items.filter((i) => i.refs.includes(rel)),
+    edited: items.filter((i) => !i.refs.includes(rel) && i.paths.includes(rel)),
+  };
+}
+
+// A path typed from anywhere in the checkout, as the repo-relative form items carry. A path that
+// does not resolve inside the root is taken as already relative.
+function repoRelative(root: string, target: string): string {
+  const rel = path.relative(root, path.resolve(target));
+  if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) return target.replace(/^\.\//, "").split(path.sep).join("/");
+  return rel.split(path.sep).join("/");
+}
+
+export function renderWhy(r: WhyResult, now = Date.now()): string {
+  const total = r.refs.length + r.edited.length;
+  if (total === 0) return `${r.path}: no items on ${r.branch} name it or were written while it was being edited.`;
+  const lines = [`${r.path}: ${total} item${total === 1 ? "" : "s"} on ${r.branch}`];
+  for (const i of r.refs) lines.push(itemLine(i, now));
+  if (r.edited.length > 0) {
+    lines.push("", "Written while this file was being edited:");
+    for (const i of r.edited) lines.push(itemLine(i, now));
+  }
+  return lines.join("\n");
+}
+
+function itemLine(i: Item, now: number): string {
+  const p = parseProvenance(i.provenance);
+  return `- ${i.id.slice(0, ID_PREFIX_CHARS)} [${i.kind}] ${i.title} — ${i.body} (${who(p)}, ${age(now - i.created_at)})`;
+}
+
+// `meshpoint blame <id>`: one item with everything the platform knows about where it came from.
+export async function blameItem(prefix: string, deps: ItemDeps): Promise<Item> {
+  if (!prefix) throw new Error("blame needs an item id or prefix");
+  const items = await branchItems(deps);
+  const matches = items.filter((i) => i.id.startsWith(prefix));
+  if (matches.length === 0) throw new Error(`no item on ${deps.repo.branch} starts with ${prefix}`);
+  if (matches.length > 1) throw new Error(`${prefix} matches ${matches.length} items; give more characters`);
+  return matches[0] as Item;
+}
+
+export function renderBlame(i: Item, now = Date.now()): string {
+  const p = parseProvenance(i.provenance);
+  const lines = [`${i.id} [${i.kind}] ${i.title}`, i.body, "", `by: ${who(p)}`];
+  if (p.url) lines.push(`review: ${p.url}${p.pr ? ` (PR #${p.pr}${p.line ? `, line ${p.line}` : ""})` : ""}`);
+  lines.push(`when: ${new Date(i.created_at).toISOString()} (${age(now - i.created_at)})${i.commit_sha ? ` at ${i.commit_sha.slice(0, 7)}` : ""}`);
+  lines.push(`branch: ${i.branch}${i.key ? ` · key ${i.key}` : ""}`);
+  const state = [i.state, i.confirmations > 0 ? `${i.confirmations} confirmation${i.confirmations === 1 ? "" : "s"}` : "", i.verified_at ? `verified ${age(now - i.verified_at)}` : "", i.stale_count > 0 ? `stale ${i.stale_count}×` : ""].filter(Boolean);
+  lines.push(`state: ${state.join(", ")}`);
+  if (i.superseded_by) lines.push(`superseded by: ${i.superseded_by}`);
+  if (i.refs.length > 0) lines.push(`refs: ${i.refs.join(", ")}`);
+  if (i.paths.length > 0) lines.push(`edited then: ${i.paths.join(", ")}`);
+  if (i.check) lines.push(`check: ${i.check.glob} must not match ${i.check.pattern}${i.check.block ? " (blocks)" : ""}`);
+  return lines.join("\n");
+}
+
+interface Provenance {
+  agent: string;
+  user: string;
+  github: string;
+  url: string;
+  pr: number;
+  line: number;
+}
+
+function parseProvenance(raw: string): Provenance {
+  try {
+    const p = JSON.parse(raw) as Partial<Record<keyof Provenance, unknown>>;
+    return {
+      agent: typeof p.agent === "string" ? p.agent : "",
+      user: typeof p.user === "string" ? p.user : "",
+      github: typeof p.github === "string" ? p.github : "",
+      url: typeof p.url === "string" ? p.url : "",
+      pr: typeof p.pr === "number" ? p.pr : 0,
+      line: typeof p.line === "number" ? p.line : 0,
+    };
+  } catch {
+    return { agent: raw, user: "", github: "", url: "", pr: 0, line: 0 };
+  }
+}
+
+function who(p: Provenance): string {
+  if (p.github) return `@${p.github} in a GitHub review`;
+  if (p.agent.startsWith("import:")) return `imported from ${p.agent.slice(7)}${p.user ? ` by ${p.user}` : ""}`;
+  return [p.user || "unknown user", p.agent ? `via ${p.agent}` : ""].filter(Boolean).join(" ");
+}
+
+function age(ms: number): string {
+  const m = Math.floor(ms / 60_000);
+  if (m < 1) return "just now";
+  if (m < 60) return `${m}m ago`;
+  const h = Math.floor(m / 60);
+  if (h < 48) return `${h}h ago`;
+  return `${Math.floor(h / 24)}d ago`;
 }

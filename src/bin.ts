@@ -25,7 +25,7 @@ import { MeshpointError } from "@meshpoint/sdk";
 import { api, ApiError, canOpenBrowser, deviceLogin, freshConfig, login } from "./control.js";
 import { detectHarnesses, renderDetected } from "./detect.js";
 import { renderDoctor, runDoctor } from "./doctor.js";
-import { branchItems, confirmItems, parseItemArgs, parseItems, putItems, retractItems } from "./items.js";
+import { blameItem, branchItems, confirmItems, parseItemArgs, parseItems, putItems, renderBlame, renderWhy, retractItems, whyPath } from "./items.js";
 import { importOffer } from "./import/offer.js";
 import { applyProposalFile, DEFAULT_SINCE_DAYS, importSessions } from "./import/run.js";
 import { AGENTS_FILE, exportConventions, exportOrgBlock, hasBlock, writeContext } from "./agents-md.js";
@@ -111,6 +111,10 @@ const USAGE = `meshpoint <command>
                                            --block (admins) makes it deny the edit in Claude Code
   items retract <id>...                    retract items on the current branch; an id may be a prefix
   items confirm <id>...                    confirm items on the current branch (counts toward their rank)
+  why <path> [--json]                      the branch's items about one file: those that name it, then
+                                           those written while it was being edited
+  blame <id> [--json]                      one item's provenance: who wrote it, from which agent, when, at
+                                           which commit; refs, state, confirmations, check. Id may be a prefix
   context write [--file <path>]            write the session-start context (team knowledge, verification
                                            marks, teammates) as a marked block in AGENTS.md for a checkout
                                            without hooks: CI jobs and cloud agents. Not for committing
@@ -320,6 +324,26 @@ async function main(argv: string[]): Promise<number> {
           // unreadable store or no git
         }
       }
+      return 0;
+    }
+    case "why": {
+      const target = rest.find((a) => !a.startsWith("--"));
+      if (!target) throw new Error("why needs a path");
+      const config = await requireConfig();
+      const repo = repoContext(process.cwd());
+      if (!repo) throw new Error("not inside a git repo with an origin remote");
+      const out = await withAuth(config, (c) => whyPath(target, { config: c, repo }));
+      console.log(rest.includes("--json") ? JSON.stringify(out) : renderWhy(out));
+      return 0;
+    }
+    case "blame": {
+      const prefix = rest.find((a) => !a.startsWith("--"));
+      if (!prefix) throw new Error("blame needs an item id or prefix");
+      const config = await requireConfig();
+      const repo = repoContext(process.cwd());
+      if (!repo) throw new Error("not inside a git repo with an origin remote");
+      const item = await withAuth(config, (c) => blameItem(prefix, { config: c, repo }));
+      console.log(rest.includes("--json") ? JSON.stringify(item) : renderBlame(item));
       return 0;
     }
     case "items": {
