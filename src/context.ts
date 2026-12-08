@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { isExpired, type Item, type Presence } from "@meshpoint/sdk";
 import type { Verdict } from "./verify.js";
@@ -136,6 +136,29 @@ export function instructionFiles(git: (args: string[]) => string | null): string
     .map((l) => l.trim())
     .filter(Boolean)
     .slice(0, 20);
+}
+
+// The size of each committed instruction file in tokens (four characters each), for the budget
+// line. A file git lists but the checkout lacks is skipped.
+export function instructionTokens(root: string, files: readonly string[]): Array<{ file: string; tokens: number }> {
+  const out: Array<{ file: string; tokens: number }> = [];
+  for (const file of files) {
+    try {
+      out.push({ file, tokens: Math.ceil(statSync(path.join(root, file)).size / 4) });
+    } catch {
+      // not in this checkout
+    }
+  }
+  return out;
+}
+
+// "Budget: 14 items, ~1,900 tokens; CLAUDE.md ~4,200 tokens." What the inject costs next to what
+// the instruction files already cost on every turn.
+export function budgetLine(items: number, tokens: number, files: ReadonlyArray<{ file: string; tokens: number }>): string {
+  const n = (t: number) => `~${t.toLocaleString("en-US")} tokens`;
+  const own = `${items} item${items === 1 ? "" : "s"}, ${n(tokens)}`;
+  const rest = files.map((f) => `${f.file} ${n(f.tokens)}`).join(", ");
+  return `Budget: ${own}${rest ? `; ${rest}` : ""}.`;
 }
 
 export function renderImportNudge(files: readonly string[]): string {

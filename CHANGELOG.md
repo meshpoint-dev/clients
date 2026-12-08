@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.20.0
+
+The session-start block carries a budget line under its header: `Budget: 14 items, ~1,900 tokens; CLAUDE.md ~4,200 tokens.` The item count and tokens are what Meshpoint injected; each committed instruction file is listed with its own size, so the cost of memory sits next to the cost of the rules the harness reads on every turn.
+
 ## 1.19.1
 
 A check glob ending in `**` (`scripts/**`) now matches every file beneath that directory; it matched nothing before.

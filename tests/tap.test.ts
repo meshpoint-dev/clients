@@ -143,6 +143,7 @@ describe("claude code tap", () => {
     const local: LocalChecks = {
       verify: (seen) => new Map(seen.map((i) => [i.id, i.id.startsWith("d1") ? "verified" : i.id.startsWith("g1") ? "suspect" : i.id.startsWith("f1") ? "stale" : "skipped"])),
       instructionFiles: () => ["CLAUDE.md"],
+      instructionTokens: () => [{ file: "CLAUDE.md", tokens: 4200 }],
     };
     const cache = new SessionCache(dir);
     const d = deps({ health: new Health(dir), fetch: fetchImpl as unknown as typeof fetch, local: () => local, cache });
@@ -150,6 +151,7 @@ describe("claude code tap", () => {
     const text: string = out.hookSpecificOutput.additionalContext;
     expect(calls.find((c) => c.url.includes("/v1/recall"))?.url).toContain("budget=100000");
     expect(text).toContain("## Team knowledge (4; first column is the item id, ? means a referenced file changed since)");
+    expect(text.split("\n")[1]).toMatch(/^Budget: 4 items, ~\d+ tokens; CLAUDE\.md ~4,200 tokens\.$/);
     expect(text).toContain("- d1aaaaaa [decision] Use KV: edge speed");
     expect(text).toContain("- g1aaaaaa? [gotcha] Lock order: a before b");
     expect(text).toContain("- s1aaaaaa? [fact] Server says suspect: x");

@@ -8,7 +8,7 @@ import { detectCorrections, isCorrection, renderCorrections } from "./correction
 import type { TranscriptEntry } from "./claude-code/transcript.js";
 import type { Config, RepoContext } from "./config.js";
 import type { Health } from "./health.js";
-import { instructionFiles, itemsForFile, renderEditNotice, renderImportNudge, type SessionCache } from "./context.js";
+import { budgetLine, instructionFiles, instructionTokens, itemsForFile, renderEditNotice, renderImportNudge, type SessionCache } from "./context.js";
 import { ID_PREFIX_CHARS } from "./items.js";
 import type { Spool, SpooledTurn } from "./spool.js";
 import type { Touched } from "./touched.js";
@@ -19,6 +19,8 @@ import { gitRunner, sightings, verifyItems, type Verdict } from "./verify.js";
 export interface LocalChecks {
   verify(items: readonly Item[]): Map<string, Verdict>;
   instructionFiles(): string[];
+  // Token size of each instruction file, for the budget line under the inject header.
+  instructionTokens?(): Array<{ file: string; tokens: number }>;
   committedConventions?(): CommittedConventions | null;
   // The file that already holds the organization's team principles block, or null.
   committedPrinciples?(): string | null;
@@ -29,6 +31,7 @@ export function localChecks(root: string, harness?: string): LocalChecks {
   return {
     verify: (items) => verifyItems(items, root, { git }),
     instructionFiles: () => instructionFiles(git),
+    instructionTokens: () => instructionTokens(root, instructionFiles(git)),
     committedConventions: () => (harness ? committedConventions(root, harness) : null),
     committedPrinciples: () => (harness ? committedPrinciples(root, harness) : null),
   };
@@ -123,7 +126,12 @@ export class Tap {
       ]);
       const injected: InjectStats = { items: 0, tokens: 0 };
       let text = renderInject(this.repo, recall, teammates, this.now(), verdicts, this.deps.local?.committedConventions?.() ?? null, injected, this.deps.local?.committedPrinciples?.() ?? null);
-      if (injected.items > 0) this.deps.health?.record(this.repo.project, "inject", true, 0, this.now(), injected.tokens);
+      if (injected.items > 0) {
+        this.deps.health?.record(this.repo.project, "inject", true, 0, this.now(), injected.tokens);
+        // Second line of the block: what this inject costs beside the instruction files the harness reads anyway.
+        const [head, ...rest] = text.split("\n");
+        text = [head, budgetLine(injected.items, injected.tokens, this.deps.local?.instructionTokens?.() ?? []), ...rest].join("\n");
+      }
       const nudge = this.importNudge(recall);
       if (nudge) text = `${text || `# Meshpoint: ${this.repo.project} @ ${this.repo.branch}`}\n\n${nudge}`;
       await this.flush(false);

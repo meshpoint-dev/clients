@@ -1,9 +1,9 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Item } from "@meshpoint/sdk";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { instructionFiles, itemsForFile, renderEditNotice, renderImportNudge, SessionCache } from "../src/context.js";
+import { budgetLine, instructionFiles, instructionTokens, itemsForFile, renderEditNotice, renderImportNudge, SessionCache } from "../src/context.js";
 
 let dir: string;
 beforeEach(() => {
@@ -62,5 +62,18 @@ describe("edit context", () => {
     expect(instructionFiles(() => null)).toEqual([]);
     expect(instructionFiles(() => "")).toEqual([]);
     expect(renderImportNudge(["CLAUDE.md"])).toContain("Run the meshpoint-import skill once");
+  });
+});
+
+describe("budget line", () => {
+  it("names the inject cost and each instruction file", () => {
+    expect(budgetLine(14, 1900, [{ file: "CLAUDE.md", tokens: 4200 }, { file: "AGENTS.md", tokens: 800 }])).toBe("Budget: 14 items, ~1,900 tokens; CLAUDE.md ~4,200 tokens, AGENTS.md ~800 tokens.");
+    expect(budgetLine(1, 120, [])).toBe("Budget: 1 item, ~120 tokens.");
+  });
+  it("measures instruction files that exist and skips the rest", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "mp-budget-"));
+    writeFileSync(path.join(dir, "CLAUDE.md"), "x".repeat(401));
+    expect(instructionTokens(dir, ["CLAUDE.md", "AGENTS.md"])).toEqual([{ file: "CLAUDE.md", tokens: 101 }]);
+    rmSync(dir, { recursive: true, force: true });
   });
 });
