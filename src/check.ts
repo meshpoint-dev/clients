@@ -4,8 +4,8 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync, statSync } from "node:fs";
 import path from "node:path";
-import { isExpired, type Item } from "@meshpoint/sdk";
-import { CHECK_MATCH_CHARS, matchesGlob } from "./checks.js";
+import { isExpired, matchesGlob, type Item } from "@meshpoint/sdk";
+import { CHECK_MATCH_CHARS } from "./checks.js";
 
 export interface Finding {
   path: string;

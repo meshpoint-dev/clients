@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.23.1
+
+Glob matching for checks comes from `@meshpoint/sdk` 1.12.0, the one copy the platform's PR comment uses too. No behavior change.
+
 ## 1.23.0
 
 `meshpoint check` runs the branch's convention checks over the checkout: every tracked file (or the files changed since `--changed <ref>`, or those under the paths given) against each live check's glob and pattern, one line per match with the file and line, exit 1 when anything matches. Detached checkouts take the remote's default branch; `--branch` picks another. `--json` for machines.
