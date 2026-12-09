@@ -15,6 +15,7 @@ import { connectOpenclaw } from "./openclaw/connect.js";
 import { connectOpencode } from "./opencode/connect.js";
 import { ReplyLog, runOpenclawTap, type OpenclawEvent } from "./openclaw/tap.js";
 import { connectPi } from "./pi/connect.js";
+import { defaultBranch, listFiles, renderCheck, runCheck } from "./check.js";
 import { Checkpoints } from "./checkpoints.js";
 import { configPath, deleteConfig, loadConfig, repoContext, saveConfig, spoolDir, stateDir, type Config } from "./config.js";
 import { SessionCache } from "./context.js";
@@ -117,6 +118,11 @@ const USAGE = `meshpoint <command>
                                            those written while it was being edited
   blame <id> [--json]                      one item's provenance: who wrote it, from which agent, when, at
                                            which commit; refs, state, confirmations, check. Id may be a prefix
+  check [--branch <name>] [--changed <ref>] [--json] [<path>...]
+                                           run the branch's convention checks over the tracked files
+                                           (or those changed since <ref>, or under the paths given);
+                                           one line per match, exit 1 when anything matches. On a
+                                           detached HEAD the remote's default branch supplies the checks
   context write [--file <path>]            write the session-start context (team knowledge, verification
                                            marks, teammates) as a marked block in AGENTS.md for a checkout
                                            without hooks: CI jobs and cloud agents. Not for committing
@@ -396,6 +402,19 @@ async function main(argv: string[]): Promise<number> {
       });
       await server.serve(process.stdin, process.stdout);
       return 0;
+    }
+    case "check": {
+      const config = await requireConfig();
+      const repo = repoContext(process.cwd());
+      if (!repo) throw new Error("not inside a git repo with an origin remote");
+      const branch = flag(rest, "--branch") ?? (repo.branch === "HEAD" ? defaultBranch(repo.root) : repo.branch);
+      const changed = flag(rest, "--changed");
+      const only = rest.filter((a, i) => !a.startsWith("--") && rest[i - 1] !== "--branch" && rest[i - 1] !== "--changed");
+      const items = await withAuth(config, (c) => branchItems({ config: c, repo: { ...repo, branch } }));
+      const report = runCheck(items, branch, repo.root, listFiles(repo.root, { ...(changed ? { changed } : {}), only }), Date.now());
+      if (rest.includes("--json")) console.log(JSON.stringify({ ...report, findings: report.findings.map((f) => ({ path: f.path, line: f.line, item: f.item.id, title: f.item.title, match: f.match, block: f.block })) }));
+      else console.log(renderCheck(report));
+      return report.findings.length === 0 ? 0 : 1;
     }
     case "context": {
       if (rest[0] !== "write") throw new Error("context supports: write");
