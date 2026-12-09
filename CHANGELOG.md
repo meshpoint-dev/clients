@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.22.0
+
+`meshpoint doctor --hooks` sends one synthetic SessionStart through each connected harness's installed hook, the way the harness runs it: the command string from its hooks file, through `sh`, the payload on stdin. It reports exit code, time, and whether the answer has that harness's shape and how much context it carries. Plugin harnesses (pi, opencode, openclaw) have no hook command and are listed as such.
+
 ## 1.21.0
 
 `meshpoint why <path>` lists the branch's items about one file: those whose refs name it, then those written while it was being edited. `meshpoint blame <id>` prints one item's provenance: who wrote it, from which agent or review, when and at which commit, with its refs, state, confirmations and check. Both take `--json`.

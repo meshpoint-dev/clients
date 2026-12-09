@@ -6,6 +6,7 @@ import { afterAll, describe, expect, it, vi } from "vitest";
 import { saveConfig } from "../src/config.js";
 import { agoText, hooksCheck, renderDoctor, runDoctor } from "../src/doctor.js";
 import { Health } from "../src/health.js";
+import { contextOf, replaySessionStart, sessionStartCommand, sessionStartPayload, type Runner } from "../src/replay.js";
 
 const home = mkdtempSync(path.join(tmpdir(), "mp-doctor-"));
 const env = { HOME: home, PATH: "" };
@@ -98,5 +99,71 @@ describe("doctor", () => {
     expect(agoText(now - 5000, now)).toBe("5s ago");
     expect(agoText(now - 3 * 3_600_000, now)).toBe("3 h ago");
     expect(agoText(now - 5 * 86_400_000, now)).toBe("5 d ago");
+  });
+});
+
+describe("doctor --hooks", () => {
+  const hooksDir = path.join(home, "hooks");
+  mkdirSync(hooksDir, { recursive: true });
+  const claude = path.join(hooksDir, "settings.json");
+  writeFileSync(claude, JSON.stringify({ hooks: { SessionStart: [{ matcher: "startup", hooks: [{ type: "command", command: "echo nope" }, { type: "command", command: "meshpoint tap claude-code" }] }], Stop: [] } }));
+  const cursor = path.join(hooksDir, "cursor.json");
+  writeFileSync(cursor, JSON.stringify({ version: 1, hooks: { sessionStart: [{ command: "meshpoint tap cursor", timeout: 30 }] } }));
+  const anti = path.join(hooksDir, "anti.json");
+  writeFileSync(anti, JSON.stringify({ meshpoint: { enabled: true, SessionStart: [{ type: "command", command: "meshpoint tap antigravity SessionStart" }] } }));
+  const bare = path.join(hooksDir, "bare.json");
+  writeFileSync(bare, JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: "command", command: "meshpoint tap claude-code" }] }] } }));
+
+  it("finds the session-start command in each harness's hooks file", () => {
+    expect(sessionStartCommand("claude-code", claude)).toBe("meshpoint tap claude-code");
+    expect(sessionStartCommand("cursor", cursor)).toBe("meshpoint tap cursor");
+    expect(sessionStartCommand("antigravity", anti)).toBe("meshpoint tap antigravity SessionStart");
+    expect(sessionStartCommand("claude-code", bare)).toBeNull();
+    expect(sessionStartCommand("codex", path.join(hooksDir, "missing.json"))).toBeNull();
+  });
+
+  it("builds the payload the harness sends and checks the answer against its protocol", () => {
+    expect(JSON.parse(sessionStartPayload("codex", "/r", "s1"))).toEqual({ hook_event_name: "SessionStart", session_id: "s1", cwd: "/r", source: "startup" });
+    expect(JSON.parse(sessionStartPayload("cursor", "/r", "s1"))).toMatchObject({ hook_event_name: "sessionStart", workspace_roots: ["/r"] });
+    expect(JSON.parse(sessionStartPayload("antigravity", "/r", "s1"))).toEqual({ conversationId: "s1", workspacePaths: ["/r"] });
+    expect(contextOf("claude-code", {})).toBe("");
+    expect(contextOf("claude-code", { hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: "ctx" } })).toBe("ctx");
+    expect(contextOf("claude-code", { additional_context: "ctx" })).toBeNull();
+    expect(contextOf("cursor", { additional_context: "ctx" })).toBe("ctx");
+    expect(contextOf("antigravity", { injectSteps: [{ systemMessage: { systemMessage: "ctx" } }] })).toBe("ctx");
+    expect(contextOf("antigravity", [])).toBeNull();
+  });
+
+  it("reports exit, JSON and shape of the replayed answer", async () => {
+    const seen: Array<{ command: string; stdin: string; cwd: string }> = [];
+    const runner =
+      (code: number | null, stdout: string, stderr = ""): Runner =>
+      async (command, stdin, cwd) => {
+        seen.push({ command, stdin, cwd });
+        return { code, stdout, stderr, ms: 42 };
+      };
+    const ok = await replaySessionStart({ harness: "claude-code", hookPath: claude }, repo, runner(0, JSON.stringify({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: "Team knowledge\nBudget: 4 items, ~900 tokens.\n- x" } })), now);
+    expect(ok).toEqual({ id: "replay:claude-code", status: "ok", detail: `meshpoint tap claude-code from ${claude}: exit 0 in 42 ms, context of 48 chars, 4 items` });
+    expect(seen[0]).toMatchObject({ command: "meshpoint tap claude-code", cwd: repo });
+    expect(JSON.parse(seen[0]!.stdin)).toMatchObject({ hook_event_name: "SessionStart", session_id: `doctor-${now}`, cwd: repo });
+    expect(await replaySessionStart({ harness: "cursor", hookPath: cursor }, repo, runner(0, "{}"), now)).toMatchObject({ status: "ok", detail: expect.stringContaining("empty answer {}") });
+    expect(await replaySessionStart({ harness: "cursor", hookPath: cursor }, repo, runner(127, "", "sh: meshpoint: not found"), now)).toMatchObject({ status: "fail", detail: expect.stringContaining("command not found") });
+    expect(await replaySessionStart({ harness: "cursor", hookPath: cursor }, repo, runner(1, "", "boom\nmore"), now)).toMatchObject({ status: "fail", detail: expect.stringMatching(/exit 1, stderr: boom$/) });
+    expect(await replaySessionStart({ harness: "cursor", hookPath: cursor }, repo, runner(0, "not json"), now)).toMatchObject({ status: "fail", detail: expect.stringContaining("not JSON") });
+    expect(await replaySessionStart({ harness: "cursor", hookPath: cursor }, repo, runner(0, '{"hookSpecificOutput":{}}'), now)).toMatchObject({ status: "fail", detail: expect.stringContaining("wrong shape for cursor") });
+    expect(await replaySessionStart({ harness: "claude-code", hookPath: bare }, repo, runner(0, "{}"), now)).toMatchObject({ status: "info", detail: `no meshpoint SessionStart hook in ${bare}` });
+    expect(await replaySessionStart({ harness: "opencode", hookPath: "/x/plugin.js" }, repo, runner(0, "{}"), now)).toMatchObject({ status: "info", detail: expect.stringContaining("no hook command to replay") });
+  });
+
+  it("replays through every connected harness when asked", async () => {
+    saveConfig({ baseUrl: "https://api.test", token: "tok" }, env, home);
+    mkdirSync(path.join(home, ".claude"), { recursive: true });
+    writeFileSync(path.join(home, ".claude", "settings.json"), JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: "command", command: "meshpoint tap claude-code" }] }] } }));
+    const run: Runner = async () => ({ code: 0, stdout: "{}", stderr: "", ms: 5 });
+    const report = await runDoctor({ env, home, cwd: repo, fetch: fakeFetch(), now, hooks: true, run });
+    const replay = report.checks.filter((c) => c.id.startsWith("replay:"));
+    expect(replay).toEqual([{ id: "replay:claude-code", status: "ok", detail: `meshpoint tap claude-code from ${path.join(home, ".claude", "settings.json")}: exit 0 in 5 ms, empty answer {} (no items to recall for this branch)` }]);
+    const plain = await runDoctor({ env, home, cwd: repo, fetch: fakeFetch(), now, run });
+    expect(plain.checks.some((c) => c.id.startsWith("replay"))).toBe(false);
   });
 });

@@ -5,7 +5,8 @@ import { homedir } from "node:os";
 import { configPath, loadConfig, repoContext, spoolDir, stateDir, type Config, type Environment } from "./config.js";
 import { Health, type EventHealth } from "./health.js";
 import { api, ApiError, freshConfig } from "./control.js";
-import { detectHarnesses } from "./detect.js";
+import { detectHarnesses, type HarnessStatus } from "./detect.js";
+import { replaySessionStart, type Runner } from "./replay.js";
 
 export type CheckStatus = "ok" | "fail" | "info";
 
@@ -26,6 +27,9 @@ export interface DoctorOptions {
   cwd?: string;
   fetch?: typeof fetch;
   now?: number;
+  // --hooks: replay one SessionStart through each connected harness's installed hook.
+  hooks?: boolean;
+  run?: Runner;
 }
 
 interface Me {
@@ -89,10 +93,17 @@ export async function runDoctor(opts: DoctorOptions = {}): Promise<DoctorReport>
   const projectScope = repo ? detectHarnesses({ env, home, projectDir: repo.root }) : [];
   const present = userScope.filter((h) => h.detected);
   if (present.length === 0) checks.push({ id: "harness", status: "fail", detail: "no coding harness found on this machine" });
+  const connected: HarnessStatus[] = [];
   for (const h of present) {
     const inProject = projectScope.find((p) => p.harness === h.harness);
     const where = h.connected ? "user scope" : inProject?.connected ? `this repo (${inProject.hookPath})` : null;
     checks.push(where ? { id: `harness:${h.harness}`, status: "ok", detail: `connected in ${where}` } : { id: `harness:${h.harness}`, status: "fail", detail: `found but not connected; run ${h.command}` });
+    if (where) connected.push(h.connected ? h : (inProject as HarnessStatus));
+  }
+  if (opts.hooks && repo && config) {
+    for (const h of connected) checks.push(await replaySessionStart(h, repo.root, opts.run, now));
+  } else if (opts.hooks) {
+    checks.push({ id: "replay", status: "info", detail: "hook replay needs a login and a repo" });
   }
 
   if (config && repo) {

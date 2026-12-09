@@ -66,8 +66,10 @@ const USAGE = `meshpoint <command>
   whoami                                   account, org and role for the stored token
   status                                   show config and the project for the current directory
   --version                                print the installed version
-  doctor [--json]                          check login, repo, connected harnesses, last capture, spool;
-                                           exits 1 when something is wrong
+  doctor [--json] [--hooks]                check login, repo, connected harnesses, last capture, spool;
+                                           exits 1 when something is wrong. --hooks also sends one
+                                           synthetic SessionStart through each installed hook, the way
+                                           the harness runs it, and checks the answer's shape
   org                                      org, members and key ids
   org invite <email> [--role <role>]       invite by email (admins and owners; member, admin or owner;
                                            default member, admin and owner by owners only)
@@ -286,7 +288,7 @@ async function main(argv: string[]): Promise<number> {
       return 0;
     }
     case "doctor": {
-      const report = await runDoctor();
+      const report = await runDoctor({ hooks: rest.includes("--hooks") });
       console.log(rest.includes("--json") ? JSON.stringify(report, null, 2) : renderDoctor(report));
       return report.ok ? 0 : 1;
     }
