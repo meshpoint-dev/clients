@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.23.2
+
+The correction detector behind the checkpoint nudge now comes from `@meshpoint/sdk` 1.13.0, where the platform shares it. No behavior change.
+
 ## 1.23.1
 
 Glob matching for checks comes from `@meshpoint/sdk` 1.12.0, the one copy the platform's PR comment uses too. No behavior change.
