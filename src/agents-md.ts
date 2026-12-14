@@ -45,10 +45,17 @@ function sentence(s: string): string {
   return /[.!?:]$/.test(t) ? t : `${t}.`;
 }
 
+export const ORG_SECTION = "### Across the organization";
+
 export function renderBlock(items: readonly Item[]): string {
   const lines = [BLOCK_START, "## Team conventions", "Kept by Meshpoint from the team's conventions. Refresh with `meshpoint export agents`; change the items in Meshpoint, not here.", ""];
-  if (items.length === 0) lines.push("No conventions recorded yet.");
-  for (const i of items) lines.push(`- ${sentence(i.title)} ${oneLine(i.body)} <!-- mp:${i.id} -->`);
+  const own = items.filter((i) => i.scope !== "org");
+  const orgWide = items.filter((i) => i.scope === "org");
+  if (own.length === 0) lines.push(orgWide.length > 0 ? "No conventions recorded for this repository yet." : "No conventions recorded yet.");
+  for (const i of own) lines.push(`- ${sentence(i.title)} ${oneLine(i.body)} <!-- mp:${i.id} -->`);
+  // Organization-scope conventions hold in every repository of the organization.
+  if (orgWide.length > 0) lines.push("", ORG_SECTION);
+  for (const i of orgWide) lines.push(`- ${sentence(i.title)} ${oneLine(i.body)} <!-- mp:${i.id} -->`);
   lines.push(BLOCK_END);
   return lines.join("\n");
 }

@@ -70,7 +70,7 @@ export function renderNote(i: Item, ctx: { project: string; branch: string }): s
     "",
     i.body.trim(),
     "",
-    `${i.kind[0]!.toUpperCase()}${i.kind.slice(1)} from the team's Meshpoint memory for ${ctx.project} on ${ctx.branch}, written ${written}.${refs.length > 0 ? ` Files: ${refs.join(", ")}.` : ""} Kept by \`meshpoint export claude-memory\`; change it in Meshpoint, not here.`,
+    `${i.kind[0]!.toUpperCase()}${i.kind.slice(1)} from the team's Meshpoint memory ${i.scope === "org" ? "for every repository of the organization" : `for ${ctx.project} on ${ctx.branch}`}, written ${written}.${refs.length > 0 ? ` Files: ${refs.join(", ")}.` : ""} Kept by \`meshpoint export claude-memory\`; change it in Meshpoint, not here.`,
     "",
   ].join("\n");
 }
@@ -87,7 +87,7 @@ export function renderIndexBlock(items: readonly Item[], ctx: { project: string;
   if (items.length === 0) lines.push("- Meshpoint: no durable team items on this branch yet.");
   for (const i of items) {
     const summary = oneLine(i.body);
-    lines.push(`- [${oneLine(i.title)}](${noteFile(i)}) — ${i.kind}: ${summary.length > INDEX_SUMMARY_CHARS ? `${summary.slice(0, INDEX_SUMMARY_CHARS - 1).trimEnd()}…` : summary}`);
+    lines.push(`- [${oneLine(i.title)}](${noteFile(i)}) — ${i.scope === "org" ? "organization " : ""}${i.kind}: ${summary.length > INDEX_SUMMARY_CHARS ? `${summary.slice(0, INDEX_SUMMARY_CHARS - 1).trimEnd()}…` : summary}`);
   }
   lines.push(MEMORY_END);
   return lines.join("\n");

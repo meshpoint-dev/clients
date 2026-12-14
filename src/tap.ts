@@ -449,12 +449,19 @@ export function renderInject(repo: RepoContext, recall: RecallWithPrinciples, pr
     stats.items = live.length;
     stats.tokens += used;
   }
-  if (live.length > 0 || inFile > 0) {
-    const marked = live.some((i) => isSuspect(i, verdicts));
-    const notes = live.length > 0 ? [`first column is the item id${marked ? ", ? means a referenced file changed since" : ""}`] : [];
+  // Items of the organization scope hold in every repository; they come first, under their own heading.
+  const orgWide = live.filter((i) => i.scope === "org");
+  const own = live.filter((i) => i.scope !== "org");
+  if (orgWide.length > 0) {
+    lines.push("", `## Organization-wide (${orgWide.length}; holds in every repository; first column is the item id)`);
+    for (const i of orgWide) lines.push(`- ${i.id.slice(0, ID_PREFIX_CHARS)} [${i.kind}] ${i.title}: ${i.body}`);
+  }
+  if (own.length > 0 || inFile > 0) {
+    const marked = own.some((i) => isSuspect(i, verdicts));
+    const notes = own.length > 0 ? [`first column is the item id${marked ? ", ? means a referenced file changed since" : ""}`] : [];
     if (inFile > 0) notes.push(`${inFile} convention${inFile === 1 ? " is" : "s are"} in ${committed!.file}`);
-    lines.push("", `## Team knowledge (${live.length > 0 ? `${live.length}; ` : ""}${notes.join("; ")})`);
-    for (const i of live) lines.push(`- ${i.id.slice(0, ID_PREFIX_CHARS)}${isSuspect(i, verdicts) ? "?" : ""} [${i.kind}] ${i.title}: ${i.body}`);
+    lines.push("", `## Team knowledge (${own.length > 0 ? `${own.length}; ` : ""}${notes.join("; ")})`);
+    for (const i of own) lines.push(`- ${i.id.slice(0, ID_PREFIX_CHARS)}${isSuspect(i, verdicts) ? "?" : ""} [${i.kind}] ${i.title}: ${i.body}`);
   }
   if (stale.length > 0) {
     lines.push("", "## Possibly stale (a referenced file is gone; verify, then retract or rewrite)");

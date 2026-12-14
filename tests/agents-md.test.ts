@@ -96,6 +96,9 @@ describe("committed conventions per harness", () => {
     expect(text).toContain("## Team knowledge (2; first column is the item id; 1 convention is in AGENTS.md)");
     expect(text).not.toContain("a1234567");
     expect(text).toContain("b2345678");
+    const withOrg = renderInject(repo, { ...recall, items: [item("a1234567"), item("org00001", { scope: "org", kind: "gotcha", title: "Never commit .env", body: "Anywhere." })] }, [], 10, new Map(), null);
+    expect(withOrg.indexOf("## Organization-wide (1; holds in every repository; first column is the item id)\n- org00001 [gotcha] Never commit .env: Anywhere.")).toBeGreaterThan(0);
+    expect(withOrg.indexOf("## Team knowledge (1;")).toBeGreaterThan(withOrg.indexOf("## Organization-wide"));
     const only = renderInject(repo, { ...recall, items: [item("a1234567")] }, [], 10, new Map(), { file: "AGENTS.md", ids: new Set(["a1234567"]) });
     expect(only).toContain("## Team knowledge (1 convention is in AGENTS.md)");
     expect(renderInject(repo, recall, [], 10)).toContain("a1234567");

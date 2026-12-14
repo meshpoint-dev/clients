@@ -51,9 +51,10 @@ export function ruleLine(i: Item): string {
   return `- ${sentence(i.title)} ${oneLine(i.body)}${where.length > 0 ? ` (${where.join(", ")})` : ""} <!-- mp:${i.id} -->`;
 }
 
-// The items a file-scoped rule carries: gotchas on files, and conventions that name files.
+// The items a file-scoped rule carries: gotchas on files, and conventions that name files. An
+// organization-scope item belongs to no checkout, so it never scopes to files.
 export function scopedItems(items: readonly Item[], now = Date.now()): Item[] {
-  return items.filter((i) => (i.kind === "gotcha" || i.kind === "convention") && isLive(i, now) && localRefs(i).length > 0).sort(byAge);
+  return items.filter((i) => (i.kind === "gotcha" || i.kind === "convention") && i.scope !== "org" && isLive(i, now) && localRefs(i).length > 0).sort(byAge);
 }
 
 export function scopedGlobs(items: readonly Item[]): string[] {
@@ -72,8 +73,15 @@ function body(title: string, lines: string[], empty: string): string {
   return [`# ${title}`, OWNED_NOTICE, "", ...(lines.length > 0 ? lines : [empty]), ""].join("\n");
 }
 
+export const ORG_TITLE = "Across the organization";
+
+// This repository's conventions, then the organization's under their own heading.
 function alwaysRules(items: readonly Item[], now: number): string[] {
-  return liveOfKind(items, "convention", now).map(ruleLine);
+  const conventions = liveOfKind(items, "convention", now);
+  const own = conventions.filter((i) => i.scope !== "org").map(ruleLine);
+  const orgWide = conventions.filter((i) => i.scope === "org").map(ruleLine);
+  if (orgWide.length === 0) return own;
+  return [...(own.length > 0 ? own : ["No conventions recorded for this repository yet."]), "", `## ${ORG_TITLE}`, ...orgWide];
 }
 
 function scopedRules(items: readonly Item[], now: number): string[] {

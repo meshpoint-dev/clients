@@ -26,7 +26,7 @@ import { MeshpointError } from "@meshpoint/sdk";
 import { api, ApiError, canOpenBrowser, deviceLogin, freshConfig, login } from "./control.js";
 import { detectHarnesses, renderDetected } from "./detect.js";
 import { renderDoctor, runDoctor } from "./doctor.js";
-import { blameItem, branchItems, confirmItems, parseItemArgs, parseItems, putItems, renderBlame, renderWhy, retractItems, whyPath } from "./items.js";
+import { blameItem, branchItems, confirmItems, orgContext, parseItemArgs, parseItems, putItems, renderBlame, renderWhy, retractItems, whyPath } from "./items.js";
 import { importOffer } from "./import/offer.js";
 import { applyProposalFile, DEFAULT_SINCE_DAYS, importSessions } from "./import/run.js";
 import { AGENTS_FILE, exportConventions, exportOrgBlock, hasBlock, writeContext } from "./agents-md.js";
@@ -107,7 +107,7 @@ const USAGE = `meshpoint <command>
   mcp [--cwd <dir>]                        stdio MCP server for clients without a hook: tools for recall,
                                            file context and item writes; the repository is the working
                                            directory
-  items put --item <kind> <title> <body> [--key <slot>] [--supersedes <id>[,<id>]]
+  items put [--org] --item <kind> <title> <body> [--key <slot>] [--supersedes <id>[,<id>]]
             [--check <glob> <pattern> [--block]] [--item ...]
   items put --file <path> | items put < items.json
                                            write items for the current repo and branch; the file or
@@ -115,7 +115,9 @@ const USAGE = `meshpoint <command>
                                            supersedes?, check?}; a check makes the edit hook warn when
                                            a change to a file matching glob contains the pattern;
                                            --block (admins) makes it deny the edit in Claude Code
-  items retract <id>...                    retract items on the current branch; an id may be a prefix
+  items retract [--org] <id>...            retract items on the current branch; an id may be a prefix
+                                           --org on put and retract: the organization scope, items that
+                                           reach every repository's session start (admins and owners)
   items confirm <id>...                    confirm items on the current branch (counts toward their rank)
   why <path> [--json]                      the branch's items about one file: those that name it, then
                                            those written while it was being edited
@@ -372,10 +374,20 @@ async function main(argv: string[]): Promise<number> {
     case "items": {
       if (rest[0] !== "put" && rest[0] !== "retract" && rest[0] !== "confirm") throw new Error("items supports: put, retract, confirm");
       const config = await requireConfig();
-      const repo = repoContext(process.cwd());
-      if (!repo) throw new Error("not inside a git repo with an origin remote");
-      if (rest[0] === "retract") {
-        console.log(JSON.stringify(await withAuth(config, (c) => retractItems(rest.slice(1), { config: c, repo }))));
+      const org = rest.includes("--org");
+      const args = rest.filter((a) => a !== "--org");
+      const checkout = repoContext(process.cwd());
+      if (!checkout && !org) throw new Error("not inside a git repo with an origin remote");
+      const repo = org ? orgContext(checkout?.root ?? process.cwd()) : checkout!;
+      if (args[0] === "retract") {
+        console.log(JSON.stringify(await withAuth(config, (c) => retractItems(args.slice(1), { config: c, repo }))));
+        return 0;
+      }
+      if (args[0] === "put" && org) {
+        const file = flag(args, "--file");
+        const drafts = args.includes("--item") ? parseItemArgs(args.slice(1)) : parseItems(file ? readFileSync(file, "utf8") : await readStdin());
+        const out = await withAuth(config, (c) => putItems(drafts, { config: c, repo, scope: "org", checkpoints: new Checkpoints(stateDir()) }));
+        console.log(JSON.stringify({ count: out.count, superseded: out.superseded, scope: "org" }));
         return 0;
       }
       if (rest[0] === "confirm") {

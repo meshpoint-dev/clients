@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Checkpoints } from "../src/checkpoints.js";
-import { blameItem, confirmItems, parseItemArgs, parseItems, putItems, renderBlame, renderWhy, retractItems, whyPath } from "../src/items.js";
+import { blameItem, confirmItems, orgContext, parseItemArgs, parseItems, putItems, renderBlame, renderWhy, retractItems, whyPath } from "../src/items.js";
 import { Touched } from "../src/touched.js";
 
 let dir: string;
@@ -52,6 +52,22 @@ describe("items put", () => {
     expect(parseItems('[{"kind":"convention","title":"T","body":"B","check":{"glob":"*.py","pattern":"x","block":true}}]')[0]!.check).toEqual({ glob: "*.py", pattern: "x", block: true });
     expect(parseItems('[{"kind":"convention","title":"T","body":"B","check":{"glob":"*.py","pattern":"x","block":false}}]')[0]!.check).toEqual({ glob: "*.py", pattern: "x" });
     expect(() => parseItems('[{"kind":"convention","title":"T","body":"B","check":{"glob":"*.py","pattern":"x","block":"yes"}}]')).toThrow(/check block/);
+  });
+
+  it("writes organization-scope items with no checkout ties and no checkpoint", async () => {
+    const calls: { url: string; body: any }[] = [];
+    const fetchImpl = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      calls.push({ url: String(input), body: init?.body ? JSON.parse(init.body as string) : undefined });
+      return Response.json({ count: 1, superseded: 0 }, { status: 202 });
+    });
+    const checkpoints = new Checkpoints(dir);
+    const repo = orgContext("/repo");
+    expect(repo).toEqual({ project: "_org", branch: "org", root: "/repo" });
+    const out = await putItems([{ kind: "convention", title: "Use rg", body: "In every repo; see src/x.ts" }], { config: { baseUrl: "https://api.test", token: "tok" }, repo, scope: "org", fetch: fetchImpl as unknown as typeof fetch, checkpoints, exists: () => true, sha: () => "abc" });
+    expect(out).toEqual({ count: 1, superseded: 0, missing: [] });
+    expect(calls[0]?.body).toMatchObject({ project: "_org", branch: "org", items: [{ kind: "convention", refs: [], paths: [] }] });
+    expect(calls[0]?.body.items[0].commit_sha).toBeUndefined();
+    expect(checkpoints.lastCheckpoint("_org", "org")).toBe(0);
   });
 
   it("resolves supersedes prefixes against the branch before writing", async () => {

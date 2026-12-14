@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.25.0
+
+Organization-scope items. `meshpoint items put --org` writes items that reach every repository's session start (admins and owners; `items retract --org` takes them back). The session-start inject lists them under "Organization-wide" ahead of the repository's own items. `export agents` and every rule target (cursor, copilot, antigravity, kiro, junie) carry them under "Across the organization"; `export claude-memory` notes say they hold for every repository; `export kiro-memory` gives them the `Global` scope. Needs sdk 1.14.0.
+
 ## 1.24.0
 
 `meshpoint export` reaches the harnesses' own files. `export cursor | copilot | antigravity | kiro | junie` writes the branch's conventions as an always-on rule file in that harness's format, plus a second file scoped to the repository paths the gotchas and conventions name (`.cursor/rules/meshpoint*.mdc`, `.github/instructions/meshpoint*.instructions.md`, `.agents/rules/meshpoint*.md`, `.kiro/steering/meshpoint*.md`, `.junie/rules/meshpoint.md`); Meshpoint owns the files and a rerun rewrites them. `export claude-memory` writes the durable items as notes into Claude Code's auto-memory directory for the repository with an indexed block in `MEMORY.md`, the directory Codex's `/import` reads too. `export kiro-memory` writes a Kiro memory import file (JSON Lines). `export all` refreshes `AGENTS.md` and every rule target whose directory the repository has. `--check` on each exits 1 when a file would change. Session-start context now leaves out items already in the Cursor and Antigravity rule files, and Claude Code's fallback to `AGENTS.md` (no `CLAUDE.md`) counts as committed too.

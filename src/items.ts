@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import path from "node:path";
-import { KINDS, MeshpointClient, type Check, type Item, type ItemInput, type Kind } from "@meshpoint/sdk";
+import { KINDS, MeshpointClient, ORG_BRANCH, ORG_PROJECT, type Check, type Item, type ItemInput, type Kind } from "@meshpoint/sdk";
 import type { Checkpoints } from "./checkpoints.js";
 import type { Config, RepoContext } from "./config.js";
 import { extractRefs, headSha } from "./refs.js";
@@ -137,6 +137,8 @@ function clientFor(deps: ItemDeps): MeshpointClient {
 
 export interface PutDeps extends ItemDeps {
   checkpoints: Checkpoints;
+  // Organization-scope items belong to no checkout: no refs, no paths, no commit, no checkpoint.
+  scope?: "org";
   // Files edited on the branch since the last checkpoint ride along as the items' paths.
   touched?: Touched;
   now?: () => number;
@@ -150,23 +152,26 @@ export interface PutDeps extends ItemDeps {
 // branch's live items before the write, the way retract resolves them.
 export async function putItems(drafts: ItemDraft[], deps: PutDeps): Promise<{ count: number; superseded: number; missing: string[] }> {
   const now = deps.now ?? Date.now;
+  const org = deps.scope === "org";
   const { project, branch, root } = deps.repo;
   const client = clientFor(deps);
   const since = deps.checkpoints.lastCheckpoint(project, branch);
-  const paths = deps.touched?.since(project, branch, since) ?? [];
-  const commit_sha = (deps.sha ?? headSha)(root);
+  const paths = org ? [] : (deps.touched?.since(project, branch, since) ?? []);
+  const commit_sha = org ? "" : (deps.sha ?? headSha)(root);
   const missing = new Set<string>();
   const items: ItemInput[] = [];
   for (const d of drafts) {
     const { supersedes: prefixes, ...rest } = d;
-    const found = extractRefs(`${d.title}\n${d.body}`, root, deps.exists);
+    const found = org ? { refs: [], missing: [] } : extractRefs(`${d.title}\n${d.body}`, root, deps.exists);
     for (const m of found.missing) missing.add(m);
     const supersedes = prefixes ? await resolveIds(prefixes, deps, client) : undefined;
     items.push({ id: randomUUID(), ...rest, refs: found.refs, paths, ...(commit_sha ? { commit_sha } : {}), ...(supersedes ? { supersedes } : {}) });
   }
   const out = await client.putItems(items);
-  deps.checkpoints.markCheckpoint(project, branch, now());
-  deps.touched?.clear(project, branch);
+  if (!org) {
+    deps.checkpoints.markCheckpoint(project, branch, now());
+    deps.touched?.clear(project, branch);
+  }
   return { ...out, missing: [...missing] };
 }
 
@@ -182,7 +187,13 @@ async function resolveIds(prefixes: readonly string[], deps: ItemDeps, client: M
   });
 }
 
-// Every live item on the branch, fresh from the origin.
+// The organization scope as a repo context: `meshpoint items put --org` writes there from any directory.
+export function orgContext(root: string): RepoContext {
+  return { project: ORG_PROJECT, branch: ORG_BRANCH, root };
+}
+
+// Every live item on the branch, fresh from the origin. Organization-scope items ride along with
+// `scope: "org"` set, so exports carry them next to the branch's own.
 export async function branchItems(deps: ItemDeps): Promise<Item[]> {
   const { items } = await clientFor(deps).recall({ budget: ALL_ITEMS_BUDGET, fresh: true });
   return items;
