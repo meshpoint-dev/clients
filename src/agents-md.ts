@@ -21,9 +21,14 @@ export const ORG_END = "<!-- meshpoint:org end -->";
 const ID_TAG = /<!--\s*mp:([A-Za-z0-9_-]{8,})\s*-->/g;
 const CLAUDE_IMPORT = /^@(?:\.\/)?AGENTS\.md\s*$/m;
 
-// Harnesses that read AGENTS.md at the repository root on their own. Claude Code reads CLAUDE.md
-// and follows an `@AGENTS.md` import line; the rest get no deduplication.
-const AGENTS_MD_READERS: ReadonlySet<string> = new Set(["codex", "cursor", "pi", "opencode"]);
+// Harnesses that read AGENTS.md at the repository root on their own. Claude Code reads CLAUDE.md,
+// follows an `@AGENTS.md` import line, and falls back to AGENTS.md when there is no CLAUDE.md; the
+// rest get no deduplication. Cursor and Antigravity also read the rule files `meshpoint export` writes.
+const AGENTS_MD_READERS: ReadonlySet<string> = new Set(["codex", "cursor", "antigravity", "pi", "opencode"]);
+const RULE_FILES: Readonly<Record<string, readonly string[]>> = {
+  cursor: [".cursor/rules/meshpoint.mdc", ".cursor/rules/meshpoint-files.mdc"],
+  antigravity: [".agents/rules/meshpoint.md", ".agents/rules/meshpoint-files.md"],
+};
 
 export function currentConventions(items: readonly Item[], now = Date.now()): Item[] {
   return items
@@ -128,14 +133,24 @@ export interface CommittedConventions {
 export function committedConventions(root: string, harness: string): CommittedConventions | null {
   if (harness === "claude-code") {
     const claude = read(path.join(root, "CLAUDE.md"));
-    if (!claude) return null;
+    if (!claude) {
+      const ids = blockIds(read(path.join(root, AGENTS_FILE)) ?? "");
+      return ids.size > 0 ? { file: AGENTS_FILE, ids } : null;
+    }
     const ids = blockIds(claude);
     if (CLAUDE_IMPORT.test(claude)) for (const id of blockIds(read(path.join(root, AGENTS_FILE)) ?? "")) ids.add(id);
     return ids.size > 0 ? { file: "CLAUDE.md", ids } : null;
   }
   if (!AGENTS_MD_READERS.has(harness)) return null;
   const ids = blockIds(read(path.join(root, AGENTS_FILE)) ?? "");
-  return ids.size > 0 ? { file: AGENTS_FILE, ids } : null;
+  let file = AGENTS_FILE;
+  for (const rel of RULE_FILES[harness] ?? []) {
+    const ruleIds = blockIds(read(path.join(root, rel)) ?? "");
+    if (ruleIds.size === 0) continue;
+    if (ids.size === 0) file = rel;
+    for (const id of ruleIds) ids.add(id);
+  }
+  return ids.size > 0 ? { file, ids } : null;
 }
 
 // Where this harness already reads the organization's team principles block: the repository's

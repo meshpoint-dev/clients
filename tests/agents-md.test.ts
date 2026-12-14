@@ -75,12 +75,14 @@ describe("conventions block", () => {
 });
 
 describe("committed conventions per harness", () => {
-  it("AGENTS.md readers get its ids; Claude Code only through CLAUDE.md or its @AGENTS.md import; others nothing", () => {
+  it("AGENTS.md readers get its ids; Claude Code through CLAUDE.md, its @AGENTS.md import, or AGENTS.md alone; others nothing", () => {
     exportConventions(items, root, { now: 10 });
     expect(committedConventions(root, "codex")).toEqual({ file: "AGENTS.md", ids: new Set(["a1234567", "b2345678"]) });
     expect(committedConventions(root, "pi")?.ids.size).toBe(2);
+    expect(committedConventions(root, "antigravity")?.ids.size).toBe(2);
+    expect(committedConventions(root, "claude-code")).toEqual({ file: "AGENTS.md", ids: new Set(["a1234567", "b2345678"]) });
+    writeFileSync(path.join(root, "CLAUDE.md"), "# Project\n\nNo import.\n");
     expect(committedConventions(root, "claude-code")).toBeNull();
-    expect(committedConventions(root, "antigravity")).toBeNull();
     writeFileSync(path.join(root, "CLAUDE.md"), "# Project\n\n@AGENTS.md\n");
     expect(committedConventions(root, "claude-code")).toEqual({ file: "CLAUDE.md", ids: new Set(["a1234567", "b2345678"]) });
     writeFileSync(path.join(root, "CLAUDE.md"), `# Project\n\n${renderBlock([item("zz999999")])}\n`);

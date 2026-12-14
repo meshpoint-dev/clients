@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.24.0
+
+`meshpoint export` reaches the harnesses' own files. `export cursor | copilot | antigravity | kiro | junie` writes the branch's conventions as an always-on rule file in that harness's format, plus a second file scoped to the repository paths the gotchas and conventions name (`.cursor/rules/meshpoint*.mdc`, `.github/instructions/meshpoint*.instructions.md`, `.agents/rules/meshpoint*.md`, `.kiro/steering/meshpoint*.md`, `.junie/rules/meshpoint.md`); Meshpoint owns the files and a rerun rewrites them. `export claude-memory` writes the durable items as notes into Claude Code's auto-memory directory for the repository with an indexed block in `MEMORY.md`, the directory Codex's `/import` reads too. `export kiro-memory` writes a Kiro memory import file (JSON Lines). `export all` refreshes `AGENTS.md` and every rule target whose directory the repository has. `--check` on each exits 1 when a file would change. Session-start context now leaves out items already in the Cursor and Antigravity rule files, and Claude Code's fallback to `AGENTS.md` (no `CLAUDE.md`) counts as committed too.
+
 ## 1.23.2
 
 The correction detector behind the checkpoint nudge now comes from `@meshpoint/sdk` 1.13.0, where the platform shares it. No behavior change.
