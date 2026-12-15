@@ -55,6 +55,8 @@ meshpoint items put \\
   --item gotcha 'Short title' 'What bit and how to avoid it.'
 \`\`\`
 
+The command prints a receipt: each item with its id, what it superseded, and what was held for review. Relay it to the user in one or two lines. When items were held, say so: an admin or owner applies them from the link, and until then they are not in the team's memory.
+
 Retract by id, several at once:
 
 \`\`\`bash
@@ -106,6 +108,8 @@ meshpoint items put \\
   --item convention 'Tests run with pnpm test' 'package.json scripts.test runs vitest; CI runs the same command.' \\
   --item fact 'CI pins Node 22' '.github/workflows/ci.yml uses actions/setup-node with node-version 22.'
 \`\`\`
+
+The command prints a receipt. Relay it to the user in one or two lines; if items were held for review, say so.
 
 Then continue the work you were doing. Do not run this skill again on this branch.
 `;

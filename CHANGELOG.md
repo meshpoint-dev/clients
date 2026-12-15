@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.26.0
+
+Write receipts. `meshpoint items put` prints what it did instead of a JSON line: each item with its id prefix, kind, title, refs and check; what was superseded; what the platform held for review, with the proposal link and the reason (a project that reviews members' writes, or an item carrying a check); refs not found in the checkout. `--json` keeps the raw answer. The MCP tool `meshpoint_items_put` answers the same receipt. The skill tells the agent to relay the receipt and to say when items wait for an admin. Needs sdk 1.15.2 or later.
+
 ## 1.25.0
 
 Organization-scope items. `meshpoint items put --org` writes items that reach every repository's session start (admins and owners; `items retract --org` takes them back). The session-start inject lists them under "Organization-wide" ahead of the repository's own items. `export agents` and every rule target (cursor, copilot, antigravity, kiro, junie) carry them under "Across the organization"; `export claude-memory` notes say they hold for every repository; `export kiro-memory` gives them the `Global` scope. Needs sdk 1.14.0.

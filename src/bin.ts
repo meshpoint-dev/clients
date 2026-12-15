@@ -26,7 +26,7 @@ import { MeshpointError } from "@meshpoint/sdk";
 import { api, ApiError, canOpenBrowser, deviceLogin, freshConfig, login } from "./control.js";
 import { detectHarnesses, renderDetected } from "./detect.js";
 import { renderDoctor, runDoctor } from "./doctor.js";
-import { blameItem, branchItems, confirmItems, orgContext, parseItemArgs, parseItems, putItems, renderBlame, renderWhy, retractItems, whyPath } from "./items.js";
+import { blameItem, branchItems, confirmItems, orgContext, parseItemArgs, parseItems, putItems, renderBlame, renderReceipt, renderWhy, retractItems, whyPath } from "./items.js";
 import { importOffer } from "./import/offer.js";
 import { applyProposalFile, DEFAULT_SINCE_DAYS, importSessions } from "./import/run.js";
 import { AGENTS_FILE, exportConventions, exportOrgBlock, hasBlock, writeContext } from "./agents-md.js";
@@ -107,9 +107,11 @@ const USAGE = `meshpoint <command>
   mcp [--cwd <dir>]                        stdio MCP server for clients without a hook: tools for recall,
                                            file context and item writes; the repository is the working
                                            directory
-  items put [--org] --item <kind> <title> <body> [--key <slot>] [--supersedes <id>[,<id>]]
+  items put [--org] [--json] --item <kind> <title> <body> [--key <slot>] [--supersedes <id>[,<id>]]
             [--check <glob> <pattern> [--block]] [--item ...]
   items put --file <path> | items put < items.json
+                                           prints a receipt: each item with its id, what was superseded,
+                                           what is held for review (--json for the raw answer)
                                            write items for the current repo and branch; the file or
                                            stdin form takes a JSON array of {kind, title, body, key?,
                                            supersedes?, check?}; a check makes the edit hook warn when
@@ -383,22 +385,24 @@ async function main(argv: string[]): Promise<number> {
         console.log(JSON.stringify(await withAuth(config, (c) => retractItems(args.slice(1), { config: c, repo }))));
         return 0;
       }
+      const asJson = args.includes("--json");
       if (args[0] === "put" && org) {
         const file = flag(args, "--file");
         const drafts = args.includes("--item") ? parseItemArgs(args.slice(1)) : parseItems(file ? readFileSync(file, "utf8") : await readStdin());
         const out = await withAuth(config, (c) => putItems(drafts, { config: c, repo, scope: "org", checkpoints: new Checkpoints(stateDir()) }));
-        console.log(JSON.stringify({ count: out.count, superseded: out.superseded, scope: "org" }));
+        console.log(asJson ? JSON.stringify({ ...out, scope: "org" }) : renderReceipt(out, { ...repo, scope: "org" }));
         return 0;
       }
       if (rest[0] === "confirm") {
         console.log(JSON.stringify(await withAuth(config, (c) => confirmItems(rest.slice(1), { config: c, repo }))));
         return 0;
       }
-      const file = flag(rest, "--file");
-      const drafts = rest.includes("--item") ? parseItemArgs(rest.slice(1)) : parseItems(file ? readFileSync(file, "utf8") : await readStdin());
-      const { missing, ...out } = await withAuth(config, (c) => putItems(drafts, { config: c, repo, checkpoints: new Checkpoints(stateDir()), touched: new Touched(stateDir()) }));
-      for (const m of missing) console.error(`ref not found: ${m}`);
-      console.log(JSON.stringify({ ...out, project: repo.project, branch: repo.branch }));
+      const file = flag(args, "--file");
+      const drafts = args.includes("--item") ? parseItemArgs(args.slice(1)) : parseItems(file ? readFileSync(file, "utf8") : await readStdin());
+      const out = await withAuth(config, (c) => putItems(drafts, { config: c, repo, checkpoints: new Checkpoints(stateDir()), touched: new Touched(stateDir()) }));
+      for (const m of out.missing) console.error(`ref not found: ${m}`);
+      // The receipt is what the agent relays to the user; --json keeps the old machine-readable line.
+      console.log(asJson ? JSON.stringify({ ...out, project: repo.project, branch: repo.branch }) : renderReceipt(out, repo));
       return 0;
     }
     case "mcp": {

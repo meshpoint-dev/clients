@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import path from "node:path";
-import { KINDS, MeshpointClient, ORG_BRANCH, ORG_PROJECT, type Check, type Item, type ItemInput, type Kind } from "@meshpoint/sdk";
+import { KINDS, MeshpointClient, ORG_BRANCH, ORG_PROJECT, type Check, type Item, type ItemInput, type Kind, type PutResult } from "@meshpoint/sdk";
 import type { Checkpoints } from "./checkpoints.js";
 import type { Config, RepoContext } from "./config.js";
 import { extractRefs, headSha } from "./refs.js";
@@ -146,11 +146,28 @@ export interface PutDeps extends ItemDeps {
   sha?: (root: string) => string;
 }
 
+// What one write sent, for the receipt: the agent reads back what it stored, where, and with
+// which ids, so it can tell the user and retract a mistake by id.
+export interface WrittenItem {
+  id: string;
+  kind: Kind;
+  title: string;
+  refs: string[];
+  check?: Check;
+}
+
+export interface PutOutcome extends PutResult {
+  // Ids the platform held for review (sdk 1.16.0 names them; older answers leave the field out).
+  held_ids?: string[];
+  missing: string[];
+  items: WrittenItem[];
+}
+
 // Each item gets its refs (paths named in its text that exist in the checkout), the paths edited
 // since the branch's last checkpoint, and HEAD. Path-like tokens that resolve to nothing come
 // back as `missing` so the writer can fix a typo. Supersedes prefixes are resolved against the
 // branch's live items before the write, the way retract resolves them.
-export async function putItems(drafts: ItemDraft[], deps: PutDeps): Promise<{ count: number; superseded: number; missing: string[] }> {
+export async function putItems(drafts: ItemDraft[], deps: PutDeps): Promise<PutOutcome> {
   const now = deps.now ?? Date.now;
   const org = deps.scope === "org";
   const { project, branch, root } = deps.repo;
@@ -167,12 +184,41 @@ export async function putItems(drafts: ItemDraft[], deps: PutDeps): Promise<{ co
     const supersedes = prefixes ? await resolveIds(prefixes, deps, client) : undefined;
     items.push({ id: randomUUID(), ...rest, refs: found.refs, paths, ...(commit_sha ? { commit_sha } : {}), ...(supersedes ? { supersedes } : {}) });
   }
-  const out = await client.putItems(items);
+  const out = (await client.putItems(items)) as PutResult & { held_ids?: string[] };
   if (!org) {
     deps.checkpoints.markCheckpoint(project, branch, now());
     deps.touched?.clear(project, branch);
   }
-  return { ...out, missing: [...missing] };
+  return { ...out, missing: [...missing], items: items.map((i) => ({ id: i.id, kind: i.kind, title: i.title, refs: i.refs ?? [], ...(i.check ? { check: i.check } : {}) })) };
+}
+
+// The receipt a write answers in the harness: what landed, with id prefixes the agent can quote or
+// retract, what it replaced, and what waits for a reviewer. Plain text, one line per item.
+export function renderReceipt(out: PutOutcome, where: { project: string; branch: string; scope?: "org" }): string {
+  const lines: string[] = [];
+  const held = out.held ?? 0;
+  const place = where.scope === "org" ? "the organization scope (every repository)" : `${where.branch} of ${where.project}`;
+  // The platform names the held ids; an older platform's answer leaves them out, and then the
+  // held items are taken as the last ones sent.
+  const heldIds = new Set(out.held_ids ?? (held > 0 ? out.items.slice(out.items.length - held).map((i) => i.id) : []));
+  const written = out.items.filter((i) => !heldIds.has(i.id));
+  const waiting = out.items.filter((i) => heldIds.has(i.id));
+  if (out.count > 0) {
+    lines.push(`Meshpoint wrote ${out.count} item${out.count === 1 ? "" : "s"} on ${place}:`);
+    for (const i of written) lines.push(receiptLine(i));
+  }
+  if (held > 0) {
+    lines.push(`${out.count > 0 ? "Held" : "Meshpoint held"} ${held} item${held === 1 ? "" : "s"} for review${out.reason ? ` (${out.reason})` : ""}${out.url ? `: ${out.url}` : ""}`);
+    for (const i of waiting) lines.push(receiptLine(i));
+    lines.push("An admin or owner applies them; until then they are not in the team's memory. Tell the user.");
+  }
+  if (out.superseded > 0) lines.push(`Superseded ${out.superseded}: ${(out.superseded_ids ?? []).map((id) => id.slice(0, ID_PREFIX_CHARS)).join(", ") || "earlier items"}.`);
+  if (out.missing.length > 0) lines.push(`Not found in the checkout, so not linked: ${out.missing.join(", ")}.`);
+  return lines.join("\n");
+}
+
+function receiptLine(i: WrittenItem): string {
+  return `- ${i.id.slice(0, ID_PREFIX_CHARS)} [${i.kind}] ${i.title}${i.refs.length > 0 ? ` (${i.refs.join(", ")})` : ""}${i.check ? ` check ${i.check.glob}` : ""}`;
 }
 
 // Resolves inject-style id prefixes against the branch's live items; ambiguous or unknown is an

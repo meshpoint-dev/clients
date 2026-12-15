@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Checkpoints } from "../src/checkpoints.js";
-import { blameItem, confirmItems, orgContext, parseItemArgs, parseItems, putItems, renderBlame, renderWhy, retractItems, whyPath } from "../src/items.js";
+import { blameItem, confirmItems, orgContext, parseItemArgs, parseItems, putItems, renderBlame, renderReceipt, renderWhy, retractItems, whyPath } from "../src/items.js";
 import { Touched } from "../src/touched.js";
 
 let dir: string;
@@ -64,7 +64,7 @@ describe("items put", () => {
     const repo = orgContext("/repo");
     expect(repo).toEqual({ project: "_org", branch: "org", root: "/repo" });
     const out = await putItems([{ kind: "convention", title: "Use rg", body: "In every repo; see src/x.ts" }], { config: { baseUrl: "https://api.test", token: "tok" }, repo, scope: "org", fetch: fetchImpl as unknown as typeof fetch, checkpoints, exists: () => true, sha: () => "abc" });
-    expect(out).toEqual({ count: 1, superseded: 0, missing: [] });
+    expect(out).toMatchObject({ count: 1, superseded: 0, missing: [], items: [{ kind: "convention", title: "Use rg", refs: [] }] });
     expect(calls[0]?.body).toMatchObject({ project: "_org", branch: "org", items: [{ kind: "convention", refs: [], paths: [] }] });
     expect(calls[0]?.body.items[0].commit_sha).toBeUndefined();
     expect(checkpoints.lastCheckpoint("_org", "org")).toBe(0);
@@ -80,7 +80,8 @@ describe("items put", () => {
     });
     const deps = { config: { baseUrl: "https://api.test", token: "tok" }, repo: { project: "p", branch: "master", root: "/repo" }, fetch: fetchImpl as unknown as typeof fetch, checkpoints: new Checkpoints(dir), exists: () => false, sha: () => "" };
     const out = await putItems([{ kind: "decision", title: "t", body: "b", supersedes: ["abcd"], key: "k" }], deps);
-    expect(out).toEqual({ count: 1, superseded: 1, missing: [] });
+    expect(out).toMatchObject({ count: 1, superseded: 1, missing: [] });
+    expect(out.items).toHaveLength(1);
     expect(calls.at(-1)?.body.items[0]).toMatchObject({ kind: "decision", key: "k", supersedes: ["abcd1234-x"] });
     await expect(putItems([{ kind: "decision", title: "t", body: "b", supersedes: ["zz"] }], deps)).rejects.toThrow(/no item on master/);
   });
@@ -113,7 +114,8 @@ describe("items put", () => {
         sha: () => "c".repeat(40),
       },
     );
-    expect(out).toEqual({ count: 2, missing: ["src/missing.ts"] });
+    expect(out).toMatchObject({ count: 2, missing: ["src/missing.ts"] });
+    expect(out.items.map((i) => [i.kind, i.refs])).toEqual([["decision", ["package.json", "src/recall.ts"]], ["todo", []]]);
     expect(calls[0]?.url).toBe("https://api.test/v1/items");
     expect(calls[0]?.body.items.map((i: { id: string }) => i.id)).toHaveLength(2);
     // Refs come from the text; paths are what was edited since the last checkpoint (not src/old.ts).
@@ -211,5 +213,40 @@ describe("why and blame", () => {
     const imported = renderBlame(await blameItem("dddd", deps()), 1_000_000);
     expect(imported).toContain("by: imported from codex by u_bo");
     expect(imported).toContain("check: src/** must not match console\\.log (blocks)");
+  });
+
+  it("renders the receipt: ids, refs, checks, superseded, held for review, missing refs", () => {
+    const where = { project: "github.com--acme--web", branch: "master" };
+    const items = [
+      { id: "aaaaaaaa-1", kind: "decision" as const, title: "Use KV", refs: ["src/recall.ts"] },
+      { id: "bbbbbbbb-2", kind: "status" as const, title: "Halfway", refs: [] },
+      { id: "cccccccc-3", kind: "convention" as const, title: "Use rg", refs: [], check: { glob: "**/*.sh", pattern: "grep" } },
+    ];
+    const plain = renderReceipt({ count: 3, superseded: 1, superseded_ids: ["dddddddd-4"], missing: ["src/gone.ts"], items }, where);
+    expect(plain).toBe(
+      [
+        "Meshpoint wrote 3 items on master of github.com--acme--web:",
+        "- aaaaaaaa [decision] Use KV (src/recall.ts)",
+        "- bbbbbbbb [status] Halfway",
+        "- cccccccc [convention] Use rg check **/*.sh",
+        "Superseded 1: dddddddd.",
+        "Not found in the checkout, so not linked: src/gone.ts.",
+      ].join("\n"),
+    );
+    // The platform names what it held; the status item in the middle was written.
+    const held = renderReceipt({ count: 1, superseded: 0, superseded_ids: [], held: 2, held_ids: ["aaaaaaaa-1", "cccccccc-3"], proposal: "imp_x", url: "https://app.test/projects/p/imports/imp_x", reason: "a convention check changes every teammate's edits", missing: [], items }, where);
+    expect(held.split("\n")).toEqual([
+      "Meshpoint wrote 1 item on master of github.com--acme--web:",
+      "- bbbbbbbb [status] Halfway",
+      "Held 2 items for review (a convention check changes every teammate's edits): https://app.test/projects/p/imports/imp_x",
+      "- aaaaaaaa [decision] Use KV (src/recall.ts)",
+      "- cccccccc [convention] Use rg check **/*.sh",
+      "An admin or owner applies them; until then they are not in the team's memory. Tell the user.",
+    ]);
+    // An older platform names no ids: the held items are taken as the last ones sent.
+    const tail = renderReceipt({ count: 2, superseded: 0, held: 1, missing: [], items }, where);
+    expect(tail).toContain("Held 1 item for review\n- cccccccc [convention] Use rg check **/*.sh");
+    const allHeld = renderReceipt({ count: 0, superseded: 0, held: 1, missing: [], items: [items[0]!] }, { ...where, scope: "org" });
+    expect(allHeld.startsWith("Meshpoint held 1 item for review")).toBe(true);
   });
 });

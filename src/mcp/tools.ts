@@ -1,7 +1,7 @@
 import { KINDS } from "@meshpoint/sdk";
 import type { Checkpoints } from "../checkpoints.js";
 import type { Config, RepoContext } from "../config.js";
-import { confirmItems, ITEMS_MAX, parseItems, putItems, retractItems } from "../items.js";
+import { confirmItems, ITEMS_MAX, parseItems, putItems, renderReceipt, retractItems } from "../items.js";
 import type { Tap } from "../tap.js";
 import type { Touched } from "../touched.js";
 import type { ToolDef } from "./server.js";
@@ -88,8 +88,8 @@ export function meshpointTools(deps: ToolDeps): ToolDef[] {
       },
       run: async (args) => {
         const drafts = parseItems(JSON.stringify(args.items ?? null));
-        const { missing, ...out } = await putItems(drafts, { ...(await itemDeps()), checkpoints: deps.checkpoints, touched: deps.touched });
-        return JSON.stringify({ ...out, project: repo().project, branch: repo().branch, ...(missing.length ? { ref_not_found: missing } : {}) });
+        const out = await putItems(drafts, { ...(await itemDeps()), checkpoints: deps.checkpoints, touched: deps.touched });
+        return renderReceipt(out, repo());
       },
     },
     {

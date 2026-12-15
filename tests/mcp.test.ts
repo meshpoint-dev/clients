@@ -98,7 +98,7 @@ describe("mcp server", () => {
     expect(text(1)).toContain("# Meshpoint: p @ master");
     expect(text(1)).toContain("d1234567 [decision] Use KV: edge speed");
     expect(text(2)).toBe("Meshpoint, src/a.ts:\n- sam's codex edited this file just now on master.");
-    expect(JSON.parse(text(3))).toEqual({ count: 1, superseded: 0, project: "p", branch: "master" });
+    expect(text(3)).toMatch(/^Meshpoint wrote 1 item on master of p:\n- [0-9a-f]{8} \[gotcha\] T$/);
     expect((calls.find((c) => c.url.endsWith("/v1/items") && c.method === "POST")?.body as { items: unknown[] }).items[0]).toMatchObject({ kind: "gotcha", title: "T", body: "B", key: "slot" });
     expect(JSON.parse(text(4))).toEqual({ retracted: ["d1234567-0000"] });
     expect(JSON.parse(text(5))).toEqual({ confirmed: ["d1234567-0000"] });
