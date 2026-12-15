@@ -38,6 +38,7 @@ describe("edit context", () => {
     const text = renderEditNotice("src/a.ts", [item("g", { title: "Watch the lock", body: "It is held across awaits." })], [{ agent: "codex", user: "alice", branch: "feature/x", paths: ["src/a.ts"], updated_at: now - 150_000 }], now);
     expect(text).toBe("Meshpoint, src/a.ts:\n- alice's codex edited this file 2m ago on feature/x.\n- [gotcha] Watch the lock: It is held across awaits.");
     expect(renderEditNotice("src/a.ts", [], [], now)).toBe("");
+    expect(renderEditNotice("src/a.ts", [item("h", { kind: "decision", title: "KV", body: "Edge.", pending: "imp_1" })], [], now)).toBe("Meshpoint, src/a.ts:\n- [decision] KV: Edge. (held for review; not yet the team's)");
   });
 
   it("caches recall per session, notices a file once, and nudges import once per branch", () => {

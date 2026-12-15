@@ -103,7 +103,7 @@ export function renderEditNotice(filePath: string, items: readonly Item[], prese
   if (items.length === 0 && presence.length === 0 && warnings.length === 0) return "";
   const lines = [`Meshpoint, ${filePath}:`, ...warnings];
   for (const p of presence) lines.push(`- ${p.user}'s ${p.agent} edited this file ${age(now - p.updated_at)} on ${p.branch}.`);
-  for (const i of items) lines.push(`- [${i.kind}] ${i.title}: ${i.body}${i.from_project ? ` (from ${projectLabel(i.from_project)})` : ""}`);
+  for (const i of items) lines.push(`- [${i.kind}] ${i.title}: ${i.body}${i.from_project ? ` (from ${projectLabel(i.from_project)})` : ""}${i.pending ? " (held for review; not yet the team's)" : ""}`);
   return lines.join("\n");
 }
 

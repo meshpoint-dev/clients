@@ -198,10 +198,10 @@ export class Tap {
       new Promise<null>((r) => setTimeout(() => r(null), EDIT_WAIT_MS)),
     ]);
     // The project's own items come from the session-start cache when there is one; items of
-    // other projects that name this file only ever come from the origin.
+    // other projects that name this file, and writes held for review, only ever come from the origin.
     const fetched = ctx?.items ?? [];
-    const own = cached ? itemsForFile(cached.items, cached.verdicts, rel) : fetched.filter((i) => !i.from_project);
-    const items = [...own, ...fetched.filter((i) => i.from_project)];
+    const own = cached ? itemsForFile(cached.items, cached.verdicts, rel) : fetched.filter((i) => !i.from_project && !i.pending);
+    const items = [...own, ...fetched.filter((i) => i.from_project || i.pending)];
     return { out: renderEditNotice(rel, items, ctx?.presence ?? [], this.now(), warnings), reached: ctx !== null, items: items.length };
   }
 

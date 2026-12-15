@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.27.0
+
+The edit notice names a write held for review that names the file, marked "held for review; not yet the team's", so an admin editing the file sees what waits for them. Needs sdk 1.17.0.
+
 ## 1.26.0
 
 Write receipts. `meshpoint items put` prints what it did instead of a JSON line: each item with its id prefix, kind, title, refs and check; what was superseded; what the platform held for review, with the proposal link and the reason (a project that reviews members' writes, or an item carrying a check); refs not found in the checkout. `--json` keeps the raw answer. The MCP tool `meshpoint_items_put` answers the same receipt. The skill tells the agent to relay the receipt and to say when items wait for an admin. Needs sdk 1.15.2 or later.
