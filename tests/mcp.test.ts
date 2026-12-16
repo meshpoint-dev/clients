@@ -104,6 +104,22 @@ describe("mcp server", () => {
     expect(JSON.parse(text(5))).toEqual({ confirmed: ["d1234567-0000"] });
   });
 
+  it("items_put with package writes upstream memory, with the range on every item, even outside a repository", async () => {
+    calls.length = 0;
+    const out = await roundtrip(server({ tap: false }), [
+      rpc(1, "tools/call", { name: "meshpoint_items_put", arguments: { package: "hono@>=4 <5", items: [{ kind: "gotcha", title: "T", body: "B" }] } }),
+      rpc(2, "tools/call", { name: "meshpoint_items_put", arguments: { package: "Not A Package", items: [{ kind: "gotcha", title: "T", body: "B" }] } }),
+    ]);
+    const byId = new Map(out.map((o) => [o.id as number, o.result as { content: Array<{ text: string }>; isError: boolean }]));
+    expect(byId.get(1)!.isError).toBe(false);
+    expect(byId.get(1)!.content[0]!.text).toMatch(/^Meshpoint wrote 1 item on upstream memory for hono@>=4 <5:\n- [0-9a-f]{8} \[gotcha\] T$/);
+    const sent = calls.find((c) => c.url.endsWith("/v1/items") && c.method === "POST")?.body as { project: string; branch: string; items: Array<Record<string, unknown>> };
+    expect(sent).toMatchObject({ project: "_upstream", branch: "hono", items: [{ kind: "gotcha", range: ">=4 <5", refs: [], paths: [] }] });
+    expect(sent.items[0]!.commit_sha).toBeUndefined();
+    expect(byId.get(2)!.isError).toBe(true);
+    expect(byId.get(2)!.content[0]!.text).toMatch(/npm package name/);
+  });
+
   it("tool errors are results with isError, not protocol errors", async () => {
     const out = await roundtrip(server({ tap: false }), [rpc(1, "tools/call", { name: "meshpoint_recall" }), rpc(2, "tools/call", { name: "meshpoint_items_put", arguments: { items: [] } })]);
     expect(out[0]).toMatchObject({ result: { isError: true } });

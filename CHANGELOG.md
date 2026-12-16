@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.29.0
+
+The MCP tool `meshpoint_items_put` takes `package` (`name[@range]`) and writes upstream memory the way `items put --package` does, also when the server runs outside a repository. The skill tells agents when knowledge belongs to a dependency and how to write it there.
+
 ## 1.28.0
 
 Upstream memory. Session start reads the checkout's direct dependencies from package-lock.json, npm-shrinkwrap.json, pnpm-lock.yaml, yarn.lock or bun.lock (the lockfile stays local; only `name@version` pairs are sent, at most 300) and the inject shows matching team items under "Upstream". `meshpoint items put --package <name[@range]>` writes them (admins and owners); `items retract --package <name>` removes them. Exports carry them under "Dependencies" (AGENTS.md, rule files, Claude memory). Needs sdk 1.18.0.

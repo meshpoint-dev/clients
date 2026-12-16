@@ -1,7 +1,7 @@
 import { KINDS } from "@meshpoint/sdk";
 import type { Checkpoints } from "../checkpoints.js";
 import type { Config, RepoContext } from "../config.js";
-import { confirmItems, ITEMS_MAX, parseItems, putItems, renderReceipt, retractItems } from "../items.js";
+import { confirmItems, ITEMS_MAX, parseItems, putItems, renderReceipt, retractItems, upstreamContext } from "../items.js";
 import type { Tap } from "../tap.js";
 import type { Touched } from "../touched.js";
 import type { ToolDef } from "./server.js";
@@ -61,10 +61,11 @@ export function meshpointTools(deps: ToolDeps): ToolDef[] {
     },
     {
       name: "meshpoint_items_put",
-      description: `Write knowledge items for this repository and branch. Each item: kind (${KINDS.join(", ")}), one-line title, one to three concrete sentences as body; optional key (a stable slot such as test-runner; a later item with the same key replaces this one) and supersedes (ids this item replaces). At most ${ITEMS_MAX} per call. Name files by repo-relative path; the result lists paths that do not exist in the checkout.`,
+      description: `Write knowledge items for this repository and branch. Each item: kind (${KINDS.join(", ")}), one-line title, one to three concrete sentences as body; optional key (a stable slot such as test-runner; a later item with the same key replaces this one) and supersedes (ids this item replaces). At most ${ITEMS_MAX} per call. Name files by repo-relative path; the result lists paths that do not exist in the checkout. With package (an npm package name, optionally with a semver range: "hono@>=4 <5"), the items are written to the team's upstream memory for that package instead and reach every checkout whose lockfile resolves it inside the range; admins and owners only.`,
       inputSchema: {
         type: "object",
         properties: {
+          package: { type: "string", description: "Write to upstream memory for this npm package instead of the branch: name, optionally @range (hono@>=4 <5, @types/node). Admins and owners only." },
           items: {
             type: "array",
             minItems: 1,
@@ -88,6 +89,13 @@ export function meshpointTools(deps: ToolDeps): ToolDef[] {
       },
       run: async (args) => {
         const drafts = parseItems(JSON.stringify(args.items ?? null));
+        if (args.package !== undefined) {
+          if (typeof args.package !== "string" || !args.package.trim()) throw new Error("package must be an npm package name, optionally with a range");
+          // Upstream items belong to no checkout, so the server may run outside a repository.
+          const upstream = upstreamContext(args.package.trim(), deps.tap?.repo.root ?? deps.cwd);
+          const out = await putItems(drafts, { config: await deps.config(), repo: upstream.repo, ...(deps.fetch ? { fetch: deps.fetch } : {}), scope: "upstream", range: upstream.range, checkpoints: deps.checkpoints });
+          return renderReceipt(out, { ...upstream.repo, scope: "upstream", range: upstream.range });
+        }
         const out = await putItems(drafts, { ...(await itemDeps()), checkpoints: deps.checkpoints, touched: deps.touched });
         return renderReceipt(out, repo());
       },
