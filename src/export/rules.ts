@@ -54,7 +54,7 @@ export function ruleLine(i: Item): string {
 // The items a file-scoped rule carries: gotchas on files, and conventions that name files. An
 // organization-scope item belongs to no checkout, so it never scopes to files.
 export function scopedItems(items: readonly Item[], now = Date.now()): Item[] {
-  return items.filter((i) => (i.kind === "gotcha" || i.kind === "convention") && i.scope !== "org" && isLive(i, now) && localRefs(i).length > 0).sort(byAge);
+  return items.filter((i) => (i.kind === "gotcha" || i.kind === "convention") && i.scope === undefined && isLive(i, now) && localRefs(i).length > 0).sort(byAge);
 }
 
 export function scopedGlobs(items: readonly Item[]): string[] {
@@ -74,14 +74,21 @@ function body(title: string, lines: string[], empty: string): string {
 }
 
 export const ORG_TITLE = "Across the organization";
+export const UPSTREAM_TITLE = "Dependencies";
 
-// This repository's conventions, then the organization's under their own heading.
+// This repository's conventions, then the organization's, then the dependencies', each under their own heading.
 function alwaysRules(items: readonly Item[], now: number): string[] {
   const conventions = liveOfKind(items, "convention", now);
-  const own = conventions.filter((i) => i.scope !== "org").map(ruleLine);
+  const own = conventions.filter((i) => i.scope === undefined).map(ruleLine);
   const orgWide = conventions.filter((i) => i.scope === "org").map(ruleLine);
-  if (orgWide.length === 0) return own;
-  return [...(own.length > 0 ? own : ["No conventions recorded for this repository yet."]), "", `## ${ORG_TITLE}`, ...orgWide];
+  // Upstream items belong to no checkout, so no file list follows them.
+  const upstream = conventions.filter((i) => i.scope === "upstream").map((i) => `- ${i.package ?? i.branch}: ${sentence(i.title)} ${oneLine(i.body)} <!-- mp:${i.id} -->`);
+  if (orgWide.length === 0 && upstream.length === 0) return own;
+  return [
+    ...(own.length > 0 ? own : ["No conventions recorded for this repository yet."]),
+    ...(orgWide.length > 0 ? ["", `## ${ORG_TITLE}`, ...orgWide] : []),
+    ...(upstream.length > 0 ? ["", `## ${UPSTREAM_TITLE}`, ...upstream] : []),
+  ];
 }
 
 function scopedRules(items: readonly Item[], now: number): string[] {

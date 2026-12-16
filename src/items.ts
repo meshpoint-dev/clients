@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 import path from "node:path";
-import { KINDS, MeshpointClient, ORG_BRANCH, ORG_PROJECT, type Check, type Item, type ItemInput, type Kind, type PutResult } from "@meshpoint/sdk";
+import { KINDS, MeshpointClient, ORG_BRANCH, ORG_PROJECT, UPSTREAM_PROJECT, type Check, type Item, type ItemInput, type Kind, type PutResult } from "@meshpoint/sdk";
 import type { Checkpoints } from "./checkpoints.js";
 import type { Config, RepoContext } from "./config.js";
+import { directDependencies } from "./lockfile.js";
 import { extractRefs, headSha } from "./refs.js";
 import type { Touched } from "./touched.js";
 
@@ -123,7 +124,13 @@ interface ItemDeps {
   config: Config;
   repo: RepoContext;
   fetch?: typeof fetch;
+  // The checkout's direct dependencies as `name@version`, for upstream items. Absent: read from the lockfile.
+  packages?: readonly string[];
 }
+
+// Items and the scope they were written to: the checkout's branch, the organization scope, or
+// upstream memory for one package.
+export type ItemScope = "org" | "upstream";
 
 function clientFor(deps: ItemDeps): MeshpointClient {
   return new MeshpointClient({
@@ -137,8 +144,10 @@ function clientFor(deps: ItemDeps): MeshpointClient {
 
 export interface PutDeps extends ItemDeps {
   checkpoints: Checkpoints;
-  // Organization-scope items belong to no checkout: no refs, no paths, no commit, no checkpoint.
-  scope?: "org";
+  // Organization-scope and upstream items belong to no checkout: no refs, no paths, no commit, no checkpoint.
+  scope?: ItemScope;
+  // Upstream items: the semver range every item in this write holds for. Empty: every version.
+  range?: string;
   // Files edited on the branch since the last checkpoint ride along as the items' paths.
   touched?: Touched;
   now?: () => number;
@@ -169,7 +178,7 @@ export interface PutOutcome extends PutResult {
 // branch's live items before the write, the way retract resolves them.
 export async function putItems(drafts: ItemDraft[], deps: PutDeps): Promise<PutOutcome> {
   const now = deps.now ?? Date.now;
-  const org = deps.scope === "org";
+  const org = deps.scope !== undefined;
   const { project, branch, root } = deps.repo;
   const client = clientFor(deps);
   const since = deps.checkpoints.lastCheckpoint(project, branch);
@@ -182,7 +191,7 @@ export async function putItems(drafts: ItemDraft[], deps: PutDeps): Promise<PutO
     const found = org ? { refs: [], missing: [] } : extractRefs(`${d.title}\n${d.body}`, root, deps.exists);
     for (const m of found.missing) missing.add(m);
     const supersedes = prefixes ? await resolveIds(prefixes, deps, client) : undefined;
-    items.push({ id: randomUUID(), ...rest, refs: found.refs, paths, ...(commit_sha ? { commit_sha } : {}), ...(supersedes ? { supersedes } : {}) });
+    items.push({ id: randomUUID(), ...rest, refs: found.refs, paths, ...(commit_sha ? { commit_sha } : {}), ...(supersedes ? { supersedes } : {}), ...(deps.scope === "upstream" ? { range: deps.range ?? "" } : {}) });
   }
   const out = (await client.putItems(items)) as PutResult & { held_ids?: string[] };
   if (!org) {
@@ -194,10 +203,15 @@ export async function putItems(drafts: ItemDraft[], deps: PutDeps): Promise<PutO
 
 // The receipt a write answers in the harness: what landed, with id prefixes the agent can quote or
 // retract, what it replaced, and what waits for a reviewer. Plain text, one line per item.
-export function renderReceipt(out: PutOutcome, where: { project: string; branch: string; scope?: "org" }): string {
+export function renderReceipt(out: PutOutcome, where: { project: string; branch: string; scope?: ItemScope; range?: string }): string {
   const lines: string[] = [];
   const held = out.held ?? 0;
-  const place = where.scope === "org" ? "the organization scope (every repository)" : `${where.branch} of ${where.project}`;
+  const place =
+    where.scope === "org"
+      ? "the organization scope (every repository)"
+      : where.scope === "upstream"
+        ? `upstream memory for ${where.branch}${where.range ? `@${where.range}` : " (every version)"}`
+        : `${where.branch} of ${where.project}`;
   // The platform names the held ids; an older platform's answer leaves them out, and then the
   // held items are taken as the last ones sent.
   const heldIds = new Set(out.held_ids ?? (held > 0 ? out.items.slice(out.items.length - held).map((i) => i.id) : []));
@@ -238,10 +252,24 @@ export function orgContext(root: string): RepoContext {
   return { project: ORG_PROJECT, branch: ORG_BRANCH, root };
 }
 
+// Upstream memory for one npm package as a repo context: `meshpoint items put --package <name@range>`.
+// The branch is the package name; the range rides on the items.
+export function upstreamContext(spec: string, root: string): { repo: RepoContext; range: string } {
+  const at = spec.lastIndexOf("@");
+  const name = at > 0 ? spec.slice(0, at) : spec;
+  const range = at > 0 ? spec.slice(at + 1).trim() : "";
+  if (!PACKAGE_NAME_RE.test(name)) throw new Error(`--package needs an npm package name, optionally with a range: hono@'>=4 <5'; got ${spec}`);
+  return { repo: { project: UPSTREAM_PROJECT, branch: name, root }, range };
+}
+
+const PACKAGE_NAME_RE = /^(?:@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*$/;
+
 // Every live item on the branch, fresh from the origin. Organization-scope items ride along with
-// `scope: "org"` set, so exports carry them next to the branch's own.
+// `scope: "org"` set and upstream items with `scope: "upstream"`, so exports carry them next to the
+// branch's own.
 export async function branchItems(deps: ItemDeps): Promise<Item[]> {
-  const { items } = await clientFor(deps).recall({ budget: ALL_ITEMS_BUDGET, fresh: true });
+  const packages = deps.packages ?? directDependencies(deps.repo.root);
+  const { items } = await clientFor(deps).recall({ budget: ALL_ITEMS_BUDGET, fresh: true, packages: [...packages] });
   return items;
 }
 

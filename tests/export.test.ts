@@ -4,10 +4,10 @@ import path from "node:path";
 import type { Item } from "@meshpoint/sdk";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { committedConventions } from "../src/agents-md.js";
-import { exportClaudeMemory, indexedItems, INDEX_LINES_MAX, MEMORY_END, MEMORY_START, memoryDir, renderNote } from "../src/export/claude-memory.js";
+import { exportClaudeMemory, indexedItems, INDEX_LINES_MAX, MEMORY_END, MEMORY_START, memoryDir, renderIndexBlock, renderNote } from "../src/export/claude-memory.js";
 import { exportKiroMemories, kiroScope, type KiroMemory } from "../src/export/kiro.js";
-import { durableItems, exportRules, localRefs, ORG_TITLE, renderAntigravity, renderCopilot, renderCursor, renderJunie, renderKiro, scopedGlobs, scopedItems } from "../src/export/rules.js";
-import { ORG_SECTION, renderBlock } from "../src/agents-md.js";
+import { durableItems, exportRules, localRefs, ORG_TITLE, renderAntigravity, renderCopilot, renderCursor, renderJunie, renderKiro, scopedGlobs, scopedItems, UPSTREAM_TITLE } from "../src/export/rules.js";
+import { ORG_SECTION, renderBlock, UPSTREAM_SECTION } from "../src/agents-md.js";
 import { kiroMemories } from "../src/export/kiro.js";
 
 let root: string;
@@ -218,5 +218,28 @@ describe("Kiro", () => {
     expect(renderBlock([org])).toContain("No conventions recorded for this repository yet.");
     expect(renderNote(org, { project: "github.com--acme--api", branch: "main" })).toContain("for every repository of the organization");
     expect(kiroMemories([own, org], "repo:github.com/acme/api", 10).map((m) => m.scope)).toEqual(["repo:github.com/acme/api", "Global"]);
+  });
+
+  it("carries upstream items under a Dependencies heading named by the installed version, never file-scoped", () => {
+    const own = item("conv0001", { refs: ["src/a.ts"], body: "Own rule on src/a.ts" });
+    const org = item("orgc0001", { scope: "org", title: "Use rg", body: "Everywhere" });
+    const up = item("upst0001", { scope: "upstream", title: "Use c.json", body: "Not new Response; src/a.ts is not a ref here", refs: ["src/a.ts"], package: "hono@4.6.2", range: ">=4 <5" });
+    const items = [own, org, up];
+    expect(scopedItems(items, 10).map((i) => i.id)).toEqual(["conv0001"]);
+    for (const file of [renderCursor(items, 10)[0]!, renderCopilot(items, 10)[0]!, renderAntigravity(items, 10)[0]!, renderKiro(items, 10)[0]!, renderJunie(items, { conventionsInAgentsMd: false }, 10)[0]!]) {
+      const orgAt = file.text.indexOf("mp:orgc0001");
+      const headingAt = file.text.indexOf(`## ${UPSTREAM_TITLE}`);
+      expect(headingAt).toBeGreaterThan(orgAt);
+      expect(file.text).toContain("- hono@4.6.2: Use c.json. Not new Response; src/a.ts is not a ref here <!-- mp:upst0001 -->");
+    }
+    expect(renderCursor([up], 10)[0]!.text).toContain("No conventions recorded for this repository yet.");
+    const block = renderBlock(items);
+    expect(block.indexOf(UPSTREAM_SECTION)).toBeGreaterThan(block.indexOf(ORG_SECTION));
+    expect(block).toContain("- hono@4.6.2: Use c.json. Not new Response; src/a.ts is not a ref here <!-- mp:upst0001 -->");
+    expect(renderNote(up, { project: "github.com--acme--api", branch: "main" })).toContain("for the dependency hono@4.6.2");
+    const index = renderIndexBlock([own, up], { project: "github.com--acme--api", branch: "main" });
+    expect(index.indexOf("Dependencies (from the lockfile):")).toBeGreaterThan(index.indexOf("conv0001"));
+    expect(index).toContain("— hono@4.6.2 convention:");
+    expect(kiroMemories([up], "repo:github.com/acme/api", 10)[0]!.content).toContain("for the dependency hono@4.6.2)");
   });
 });

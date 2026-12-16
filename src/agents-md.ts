@@ -46,16 +46,21 @@ function sentence(s: string): string {
 }
 
 export const ORG_SECTION = "### Across the organization";
+export const UPSTREAM_SECTION = "### Dependencies";
 
 export function renderBlock(items: readonly Item[]): string {
   const lines = [BLOCK_START, "## Team conventions", "Kept by Meshpoint from the team's conventions. Refresh with `meshpoint export agents`; change the items in Meshpoint, not here.", ""];
-  const own = items.filter((i) => i.scope !== "org");
+  const own = items.filter((i) => i.scope === undefined);
   const orgWide = items.filter((i) => i.scope === "org");
-  if (own.length === 0) lines.push(orgWide.length > 0 ? "No conventions recorded for this repository yet." : "No conventions recorded yet.");
+  const upstream = items.filter((i) => i.scope === "upstream");
+  if (own.length === 0) lines.push(orgWide.length > 0 || upstream.length > 0 ? "No conventions recorded for this repository yet." : "No conventions recorded yet.");
   for (const i of own) lines.push(`- ${sentence(i.title)} ${oneLine(i.body)} <!-- mp:${i.id} -->`);
   // Organization-scope conventions hold in every repository of the organization.
   if (orgWide.length > 0) lines.push("", ORG_SECTION);
   for (const i of orgWide) lines.push(`- ${sentence(i.title)} ${oneLine(i.body)} <!-- mp:${i.id} -->`);
+  // Upstream conventions hold for a package at the version the lockfile resolved when this was written.
+  if (upstream.length > 0) lines.push("", UPSTREAM_SECTION);
+  for (const i of upstream) lines.push(`- ${i.package ?? i.branch}: ${sentence(i.title)} ${oneLine(i.body)} <!-- mp:${i.id} -->`);
   lines.push(BLOCK_END);
   return lines.join("\n");
 }

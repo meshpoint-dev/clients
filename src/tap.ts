@@ -10,6 +10,7 @@ import type { Config, RepoContext } from "./config.js";
 import type { Health } from "./health.js";
 import { budgetLine, instructionFiles, instructionTokens, itemsForFile, renderEditNotice, renderImportNudge, type SessionCache } from "./context.js";
 import { ID_PREFIX_CHARS } from "./items.js";
+import { directDependencies } from "./lockfile.js";
 import type { Spool, SpooledTurn } from "./spool.js";
 import type { Touched } from "./touched.js";
 import { gitRunner, sightings, verifyItems, type Verdict } from "./verify.js";
@@ -58,6 +59,8 @@ export interface TapCoreDeps {
   local?: LocalChecks;
   // Per-run counts (reached the platform or failed open, time spent). Absent: not recorded.
   health?: Health;
+  // The checkout's direct dependencies as `name@version`, for upstream items. Absent: read from the lockfile.
+  packages?: () => string[];
   // The harness the hooks run in, for the health counts.
   harness?: string;
 }
@@ -104,11 +107,12 @@ export class Tap {
   // The context block for the start of a session, or "" when there is nothing to say.
   async start(): Promise<string> {
     return this.timed("start", async () => {
+      const packages = this.packages();
       const { recall, presence } = await this.client(this.repo.branch)
-        .sessionStart({ budget: ALL_ITEMS_BUDGET })
+        .sessionStart({ budget: ALL_ITEMS_BUDGET, packages })
         .catch(async (err: unknown) => {
           if (!is401(err) || !(await this.reauth())) throw err;
-          return this.client(this.repo.branch).sessionStart({ budget: ALL_ITEMS_BUDGET });
+          return this.client(this.repo.branch).sessionStart({ budget: ALL_ITEMS_BUDGET, packages });
         });
       const verdicts = this.deps.local ? this.deps.local.verify(recall.items) : new Map<string, Verdict>();
       this.deps.cache?.saveRecall(this.deps.session, {
@@ -295,6 +299,15 @@ export class Tap {
     return (this.deps.now ?? Date.now)();
   }
 
+  // Direct dependencies from the lockfile; a checkout without one, or an unreadable one, sends none.
+  private packages(): string[] {
+    try {
+      return this.deps.packages ? this.deps.packages() : directDependencies(this.repo.root);
+    } catch {
+      return [];
+    }
+  }
+
   private client(branch: string, onError?: (err: Error) => void): MeshpointClient {
     return new MeshpointClient({
       baseUrl: this.config.baseUrl,
@@ -450,11 +463,17 @@ export function renderInject(repo: RepoContext, recall: RecallWithPrinciples, pr
     stats.tokens += used;
   }
   // Items of the organization scope hold in every repository; they come first, under their own heading.
+  // Upstream items hold because of a dependency in the lockfile; each names the package and version.
   const orgWide = live.filter((i) => i.scope === "org");
-  const own = live.filter((i) => i.scope !== "org");
+  const upstream = live.filter((i) => i.scope === "upstream");
+  const own = live.filter((i) => i.scope === undefined);
   if (orgWide.length > 0) {
     lines.push("", `## Organization-wide (${orgWide.length}; holds in every repository; first column is the item id)`);
     for (const i of orgWide) lines.push(`- ${i.id.slice(0, ID_PREFIX_CHARS)} [${i.kind}] ${i.title}: ${i.body}`);
+  }
+  if (upstream.length > 0) {
+    lines.push("", `## Upstream (${upstream.length}; about packages this checkout depends on, at the installed version; first column is the item id)`);
+    for (const i of upstream) lines.push(`- ${i.id.slice(0, ID_PREFIX_CHARS)} [${i.kind}] ${i.package ?? i.branch}: ${i.title}: ${i.body}`);
   }
   if (own.length > 0 || inFile > 0) {
     const marked = own.some((i) => isSuspect(i, verdicts));

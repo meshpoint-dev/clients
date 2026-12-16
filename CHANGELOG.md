@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.28.0
+
+Upstream memory. Session start reads the checkout's direct dependencies from package-lock.json, npm-shrinkwrap.json, pnpm-lock.yaml, yarn.lock or bun.lock (the lockfile stays local; only `name@version` pairs are sent, at most 300) and the inject shows matching team items under "Upstream". `meshpoint items put --package <name[@range]>` writes them (admins and owners); `items retract --package <name>` removes them. Exports carry them under "Dependencies" (AGENTS.md, rule files, Claude memory). Needs sdk 1.18.0.
+
 ## 1.27.0
 
 The edit notice names a write held for review that names the file, marked "held for review; not yet the team's", so an admin editing the file sees what waits for them. Needs sdk 1.17.0.

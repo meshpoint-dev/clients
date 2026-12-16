@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Checkpoints } from "../src/checkpoints.js";
-import { blameItem, confirmItems, orgContext, parseItemArgs, parseItems, putItems, renderBlame, renderReceipt, renderWhy, retractItems, whyPath } from "../src/items.js";
+import { blameItem, branchItems, confirmItems, orgContext, parseItemArgs, parseItems, putItems, renderBlame, renderReceipt, renderWhy, retractItems, upstreamContext, whyPath } from "../src/items.js";
 import { Touched } from "../src/touched.js";
 
 let dir: string;
@@ -68,6 +68,44 @@ describe("items put", () => {
     expect(calls[0]?.body).toMatchObject({ project: "_org", branch: "org", items: [{ kind: "convention", refs: [], paths: [] }] });
     expect(calls[0]?.body.items[0].commit_sha).toBeUndefined();
     expect(checkpoints.lastCheckpoint("_org", "org")).toBe(0);
+  });
+
+  it("writes upstream items for one package with the range on every item and no checkout ties", async () => {
+    const calls: { url: string; body: any }[] = [];
+    const fetchImpl = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      calls.push({ url: String(input), body: init?.body ? JSON.parse(init.body as string) : undefined });
+      return Response.json({ count: 2, superseded: 0 }, { status: 202 });
+    });
+    const checkpoints = new Checkpoints(dir);
+    expect(upstreamContext("hono@>=4 <5", "/repo")).toEqual({ repo: { project: "_upstream", branch: "hono", root: "/repo" }, range: ">=4 <5" });
+    expect(upstreamContext("@scope/pkg@^2", "/repo")).toEqual({ repo: { project: "_upstream", branch: "@scope/pkg", root: "/repo" }, range: "^2" });
+    expect(upstreamContext("@scope/pkg", "/repo")).toEqual({ repo: { project: "_upstream", branch: "@scope/pkg", root: "/repo" }, range: "" });
+    expect(() => upstreamContext("Not A Package@1", "/repo")).toThrow(/npm package name/);
+    const { repo, range } = upstreamContext("hono@>=4 <5", "/repo");
+    const drafts = [
+      { kind: "gotcha" as const, title: "param() may be undefined", body: "Guard it; see src/x.ts" },
+      { kind: "convention" as const, title: "Use c.json", body: "Not new Response." },
+    ];
+    const out = await putItems(drafts, { config: { baseUrl: "https://api.test", token: "tok" }, repo, scope: "upstream", range, fetch: fetchImpl as unknown as typeof fetch, checkpoints, exists: () => true, sha: () => "abc" });
+    expect(out).toMatchObject({ count: 2, missing: [], items: [{ kind: "gotcha", refs: [] }, { kind: "convention", refs: [] }] });
+    expect(calls[0]?.body).toMatchObject({ project: "_upstream", branch: "hono", items: [{ kind: "gotcha", range: ">=4 <5", refs: [], paths: [] }, { kind: "convention", range: ">=4 <5" }] });
+    expect(calls[0]?.body.items[0].commit_sha).toBeUndefined();
+    expect(checkpoints.lastCheckpoint("_upstream", "hono")).toBe(0);
+    const receipt = renderReceipt(out, { ...repo, scope: "upstream", range });
+    expect(receipt.split("\n")[0]).toBe("Meshpoint wrote 2 items on upstream memory for hono@>=4 <5:");
+    expect(renderReceipt(out, { ...repo, scope: "upstream", range: "" }).split("\n")[0]).toBe("Meshpoint wrote 2 items on upstream memory for hono (every version):");
+  });
+
+  it("branchItems sends the checkout's dependencies so upstream items come back", async () => {
+    const urls: string[] = [];
+    const fetchImpl = vi.fn(async (input: string | URL | Request) => {
+      urls.push(String(input));
+      return Response.json({ project: "p", branch: "master", checkpoint: null, items: [], generated_at: 1, source: "do" });
+    });
+    await branchItems({ config: { baseUrl: "https://api.test", token: "tok" }, repo: { project: "p", branch: "master", root: dir }, fetch: fetchImpl as unknown as typeof fetch, packages: ["hono@4.6.2", "@scope/util@1.2.7"] });
+    expect(new URL(urls[0]!).searchParams.get("packages")).toBe("hono@4.6.2,@scope/util@1.2.7");
+    await branchItems({ config: { baseUrl: "https://api.test", token: "tok" }, repo: { project: "p", branch: "master", root: dir }, fetch: fetchImpl as unknown as typeof fetch });
+    expect(new URL(urls[1]!).searchParams.get("packages")).toBeNull();
   });
 
   it("resolves supersedes prefixes against the branch before writing", async () => {

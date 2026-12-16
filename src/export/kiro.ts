@@ -49,7 +49,7 @@ export function kiroMemories(items: readonly Item[], scope: string, now = Date.n
     .map((i) => {
       const refs = localRefs(i);
       const body = i.body.trim();
-      const content = `${oneLine(i.title)}. ${body}${refs.length > 0 ? ` Files: ${refs.join(", ")}.` : ""} (${i.kind}, Meshpoint item ${i.id})`;
+      const content = `${oneLine(i.title)}. ${body}${refs.length > 0 ? ` Files: ${refs.join(", ")}.` : ""} (${i.kind}, Meshpoint item ${i.id}${i.scope === "upstream" ? `, for the dependency ${i.package ?? i.branch}` : ""})`;
       return { memoryType: "SEMANTIC" as const, scope: i.scope === "org" ? "Global" : scope, title: uniqueTitle(i.title, taken), summary: clip(oneLine(body) || oneLine(i.title), KIRO_SUMMARY_CHARS), content: clip(content, KIRO_CONTENT_CHARS) };
     });
 }

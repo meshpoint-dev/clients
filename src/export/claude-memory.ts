@@ -70,7 +70,7 @@ export function renderNote(i: Item, ctx: { project: string; branch: string }): s
     "",
     i.body.trim(),
     "",
-    `${i.kind[0]!.toUpperCase()}${i.kind.slice(1)} from the team's Meshpoint memory ${i.scope === "org" ? "for every repository of the organization" : `for ${ctx.project} on ${ctx.branch}`}, written ${written}.${refs.length > 0 ? ` Files: ${refs.join(", ")}.` : ""} Kept by \`meshpoint export claude-memory\`; change it in Meshpoint, not here.`,
+    `${i.kind[0]!.toUpperCase()}${i.kind.slice(1)} from the team's Meshpoint memory ${i.scope === "org" ? "for every repository of the organization" : i.scope === "upstream" ? `for the dependency ${i.package ?? i.branch}` : `for ${ctx.project} on ${ctx.branch}`}, written ${written}.${refs.length > 0 ? ` Files: ${refs.join(", ")}.` : ""} Kept by \`meshpoint export claude-memory\`; change it in Meshpoint, not here.`,
     "",
   ].join("\n");
 }
@@ -85,10 +85,15 @@ export function indexedItems(items: readonly Item[], now = Date.now()): { kept: 
 export function renderIndexBlock(items: readonly Item[], ctx: { project: string; branch: string }): string {
   const lines = [MEMORY_START, `<!-- Team memory for ${ctx.project} on ${ctx.branch}, kept by \`meshpoint export claude-memory\`. Change items in Meshpoint, not here. -->`];
   if (items.length === 0) lines.push("- Meshpoint: no durable team items on this branch yet.");
-  for (const i of items) {
+  const line = (i: Item) => {
     const summary = oneLine(i.body);
-    lines.push(`- [${oneLine(i.title)}](${noteFile(i)}) — ${i.scope === "org" ? "organization " : ""}${i.kind}: ${summary.length > INDEX_SUMMARY_CHARS ? `${summary.slice(0, INDEX_SUMMARY_CHARS - 1).trimEnd()}…` : summary}`);
-  }
+    return `- [${oneLine(i.title)}](${noteFile(i)}) — ${i.scope === "org" ? "organization " : i.scope === "upstream" ? `${i.package ?? i.branch} ` : ""}${i.kind}: ${summary.length > INDEX_SUMMARY_CHARS ? `${summary.slice(0, INDEX_SUMMARY_CHARS - 1).trimEnd()}…` : summary}`;
+  };
+  for (const i of items.filter((i) => i.scope !== "upstream")) lines.push(line(i));
+  // Items about dependencies close the block under their own heading, named by the installed version.
+  const upstream = items.filter((i) => i.scope === "upstream");
+  if (upstream.length > 0) lines.push(`Dependencies (from the lockfile):`);
+  for (const i of upstream) lines.push(line(i));
   lines.push(MEMORY_END);
   return lines.join("\n");
 }
