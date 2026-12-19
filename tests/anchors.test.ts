@@ -1,0 +1,98 @@
+import { describe, expect, it } from "vitest";
+import { anchorCandidates, deriveAnchors, lineRanges, parseAnchorFlag } from "../src/anchors.js";
+
+describe("anchors", () => {
+  it("takes identifier-shaped quotes and leaves words, commands, paths, versions and flags", () => {
+    expect(anchorCandidates("Use `matchesGlob` from `@meshpoint/sdk`; `DEFAULT_FLUSH_MAX_TURNS` is 200 (`npm test`, `redact`, `src/x.ts`, `v1.2.3`, `--block`, `https://x.dev/a.b`, `ab_c`, `ab_`, `config.toml`).")).toEqual(["matchesGlob", "@meshpoint/sdk", "DEFAULT_FLUSH_MAX_TURNS", "ab_c"]);
+    expect(anchorCandidates("no quotes here")).toEqual([]);
+  });
+
+  it("reads line ranges for files that exist", () => {
+    const exists = (p: string) => p === "src/x.ts";
+    expect(lineRanges("See src/x.ts:L10-L20 and src/x.ts:L7, not src/nope.ts:L1-L2 or src/x.ts:L9-L3.", exists)).toEqual([
+      { path: "src/x.ts", lines: [10, 20] },
+      { path: "src/x.ts", lines: [7, 7] },
+    ]);
+  });
+
+  it("parses the --anchor flag", () => {
+    expect(parseAnchorFlag("src/x.ts:export const A")).toEqual({ path: "src/x.ts", text: "export const A" });
+    expect(() => parseAnchorFlag("src/x.ts")).toThrow(/path>:<text/);
+    expect(() => parseAnchorFlag(undefined)).toThrow(/path>:<text/);
+  });
+
+  it("derives anchors from the quotes found in each ref, with their line, capped per ref and per item, explicit ones first", () => {
+    const files: Record<string, string> = {
+      "src/a.ts": "import { matchesGlob } from './glob.js';\nexport const A_ONE = 1;\nexport const A_TWO = 2;\nexport const A_THREE = 3;\n",
+      "src/b.ts": "export function withAuth() {}\n",
+    };
+    const read = (p: string) => files[p] ?? null;
+    const text = "`matchesGlob`, `A_ONE`, `A_TWO`, `A_THREE`, `withAuth`, `notAnywhere`";
+    expect(deriveAnchors(text, ["src/a.ts", "src/b.ts"], read)).toEqual([
+      { path: "src/a.ts", text: "matchesGlob", lines: [1, 1] },
+      { path: "src/a.ts", text: "A_ONE", lines: [2, 2] },
+      { path: "src/a.ts", text: "A_TWO", lines: [3, 3] },
+      { path: "src/b.ts", text: "withAuth", lines: [1, 1] },
+    ]);
+    expect(deriveAnchors("`A_ONE`", ["src/a.ts", "github.com--acme--api:src/a.ts", "src/missing.ts"], read, [{ path: "src/b.ts", text: "withAuth" }])).toEqual([
+      { path: "src/b.ts", text: "withAuth" },
+      { path: "src/a.ts", text: "A_ONE", lines: [2, 2] },
+    ]);
+    expect(deriveAnchors("plain words", ["src/a.ts"], read)).toEqual([]);
+  });
+});
+
+describe("items put with anchors", async () => {
+  const { parseItemArgs, putItems, renderReceipt } = await import("../src/items.js");
+  const { Checkpoints } = await import("../src/checkpoints.js");
+  const { mkdtempSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const path = await import("node:path");
+
+  it("parses --anchor and JSON anchors", () => {
+    expect(parseItemArgs(["--item", "fact", "T", "B", "--anchor", "src/x.ts:export const A", "--anchor", "src/y.ts:B"])).toEqual([
+      { kind: "fact", title: "T", body: "B", anchors: [{ path: "src/x.ts", text: "export const A" }, { path: "src/y.ts", text: "B" }] },
+    ]);
+    expect(() => parseItemArgs(["--item", "fact", "T", "B", "--anchor", "nocolon"])).toThrow(/path>:<text/);
+  });
+
+  it("pins each item to the quotes found in its refs, keeps explicit anchors, and reports the ones the file lacks", async () => {
+    const calls: Array<{ body: any }> = [];
+    const fetchImpl = async (_input: string | URL | Request, init?: RequestInit) => {
+      calls.push({ body: JSON.parse(init?.body as string) });
+      return Response.json({ count: 2, superseded: 0 }, { status: 202 });
+    };
+    const files: Record<string, string> = {
+      "/repo/src/recall.ts": "import { x } from './kv.js';\nexport function recallBlob() {}\nexport const RECALL_TTL_MS = 60_000;\n",
+      "/repo/src/kv.ts": "export const KV_TTL = 60;\n",
+    };
+    const out = await putItems(
+      [
+        { kind: "decision", title: "Recall is served from KV", body: "`recallBlob` in src/recall.ts builds it; `RECALL_TTL_MS` is the edge TTL. `npm test` covers it. See src/kv.ts:L1.", anchors: [{ path: "src/kv.ts", text: "KV_TTL" }, { path: "src/kv.ts", text: "missingQuote" }] },
+        { kind: "todo", title: "Add tests", body: "for recall" },
+      ],
+      {
+        config: { baseUrl: "https://api.test", token: "tok" },
+        repo: { project: "github.com--acme--web", branch: "master", root: "/repo" },
+        checkpoints: new Checkpoints(mkdtempSync(path.join(tmpdir(), "mp-anchors-"))),
+        fetch: fetchImpl as unknown as typeof fetch,
+        exists: (p) => p in files,
+        read: (p) => files[p] ?? null,
+        sha: () => "c".repeat(40),
+      },
+    );
+    expect(out.unanchored).toEqual(["src/kv.ts:missingQuote"]);
+    expect(out.items[0]?.anchors).toEqual([
+      { path: "src/kv.ts", text: "KV_TTL" },
+      { path: "src/kv.ts", lines: [1, 1] },
+      { path: "src/recall.ts", text: "recallBlob", lines: [2, 2] },
+      { path: "src/recall.ts", text: "RECALL_TTL_MS", lines: [3, 3] },
+    ]);
+    expect(out.items[1]?.anchors).toBeUndefined();
+    expect(calls[0]?.body.items[0].anchors).toHaveLength(4);
+    expect(calls[0]?.body.items[1].anchors).toBeUndefined();
+    const receipt = renderReceipt(out, { project: "github.com--acme--web", branch: "master" });
+    expect(receipt).toContain("(src/recall.ts, src/kv.ts; pinned to `KV_TTL` in src/kv.ts, src/kv.ts:L1-L1, `recallBlob` in src/recall.ts, `RECALL_TTL_MS` in src/recall.ts)");
+    expect(receipt).toContain("Anchor text not in the file, so not pinned: src/kv.ts:missingQuote.");
+  });
+});

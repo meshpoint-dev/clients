@@ -150,12 +150,12 @@ describe("claude code tap", () => {
     const out = JSON.parse(await runClaudeCodeTap(payload("SessionStart"), d));
     const text: string = out.hookSpecificOutput.additionalContext;
     expect(calls.find((c) => c.url.includes("/v1/recall"))?.url).toContain("budget=100000");
-    expect(text).toContain("## Team knowledge (4; first column is the item id, ? means a referenced file changed since)");
+    expect(text).toContain("## Team knowledge (4; first column is the item id, ? means the code it quotes moved or changed since)");
     expect(text.split("\n")[1]).toMatch(/^Budget: 4 items, ~\d+ tokens; CLAUDE\.md ~4,200 tokens\.$/);
     expect(text).toContain("- d1aaaaaa [decision] Use KV: edge speed");
     expect(text).toContain("- g1aaaaaa? [gotcha] Lock order: a before b");
     expect(text).toContain("- s1aaaaaa? [fact] Server says suspect: x");
-    expect(text).toContain("## Possibly stale (a referenced file is gone; verify, then retract or rewrite)\n- f1aaaaaa [fact] Node 22");
+    expect(text).toContain("## Possibly stale (what each quotes is gone from this checkout; verify, then retract or rewrite)\n- f1aaaaaa [fact] Node 22");
     expect(text).not.toContain("Node 22: ci pins it");
     expect(text).not.toContain("Old todo");
     expect(text).not.toContain("Replaced");
@@ -167,7 +167,8 @@ describe("claude code tap", () => {
       { id: "g1aaaaaa", result: "suspect" },
       { id: "f1aaaaaa", result: "stale" },
     ]);
-    expect(cache.loadRecall("s1")).toMatchObject({ project: "github.com--acme--web", branch: "master", verdicts: { d1aaaaaa: "verified", f1aaaaaa: "stale" } });
+    expect(verify?.body.session).toBe("s1");
+    expect(cache.loadRecall("s1")).toMatchObject({ project: "github.com--acme--web", branch: "master", verdicts: { d1aaaaaa: "verified", f1aaaaaa: "stale" }, notes: {} });
     expect(cache.loadRecall("s1")?.items).toHaveLength(7);
 
     // The edit hook: cached items for the file (not the stale one), presence from the origin, once per file.
@@ -253,6 +254,16 @@ describe("claude code tap", () => {
 
     await runClaudeCodeTap(payload("Stop"), d);
     expect(touched.since("github.com--acme--web", "master", 0)).toEqual(["tests/a.test.ts"]);
+  });
+
+  it("reminds the agent once per session about items this checkout found stale, when no checkpoint is due", async () => {
+    const cache = new SessionCache(dir);
+    const d = deps({ cache });
+    const stale = { id: "x1aaaaaa", kind: "fact", title: "Old helper", body: "x", branch: "master", created_at: 1, confirmations: 0, retracted: 0, provenance: "", refs: ["src/a.ts"], paths: [], commit_sha: "", state: "ok", verified_at: 0, stale_count: 0, key: "", superseded_by: "", confirmed_at: 0 } as const;
+    cache.saveRecall("s1", { project: "github.com--acme--web", branch: "master", items: [stale as never], verdicts: { x1aaaaaa: "stale" }, notes: { x1aaaaaa: "quoted `oldHelper` no longer in src/a.ts" }, at: clock });
+    const out = await runClaudeCodeTap(payload("Stop"), d);
+    expect(out).toContain("Meshpoint: 1 item looks stale in this checkout: x1aaaaaa Old helper (quoted `oldHelper` no longer in src/a.ts). Retract each with `meshpoint items retract <id>` or write the corrected item with `--supersedes <id>`. Fix them, then continue.");
+    expect(await runClaudeCodeTap(payload("Stop"), d)).toBe("{}");
   });
 
   it("spools prompt and reply turns and sends them once the spool is 60s old", async () => {

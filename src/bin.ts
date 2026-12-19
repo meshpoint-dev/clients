@@ -109,7 +109,7 @@ const USAGE = `meshpoint <command>
                                            directory
   items put [--org | --package <name[@range]>] [--json]
             --item <kind> <title> <body> [--key <slot>] [--supersedes <id>[,<id>]]
-            [--check <glob> <pattern> [--block]] [--item ...]
+            [--check <glob> <pattern> [--block]] [--anchor <path>:<text>] [--item ...]
   items put --file <path> | items put < items.json
                                            prints a receipt: each item with its id, what was superseded,
                                            what is held for review (--json for the raw answer)
@@ -117,7 +117,10 @@ const USAGE = `meshpoint <command>
                                            stdin form takes a JSON array of {kind, title, body, key?,
                                            supersedes?, check?}; a check makes the edit hook warn when
                                            a change to a file matching glob contains the pattern;
-                                           --block (admins) makes it deny the edit in Claude Code
+                                           --block (admins) makes it deny the edit in Claude Code;
+                                           backticked identifiers in the text pin the item to the
+                                           files it names (stale when the text is gone, ? when its
+                                           line changed); --anchor pins a quote the text lacks
   items retract [--org | --package <name>] <id>...
                                            retract items on the current branch; an id may be a prefix
                                            --org on put and retract: the organization scope, items that

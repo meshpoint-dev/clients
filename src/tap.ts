@@ -8,17 +8,18 @@ import { detectCorrections, isCorrection, renderCorrections } from "./correction
 import type { TranscriptEntry } from "./claude-code/transcript.js";
 import type { Config, RepoContext } from "./config.js";
 import type { Health } from "./health.js";
-import { budgetLine, instructionFiles, instructionTokens, itemsForFile, renderEditNotice, renderImportNudge, type SessionCache } from "./context.js";
+import { budgetLine, detailsOf, instructionFiles, instructionTokens, itemsForFile, renderEditNotice, renderImportNudge, staleForFile, type SessionCache } from "./context.js";
 import { ID_PREFIX_CHARS } from "./items.js";
 import { directDependencies } from "./lockfile.js";
 import type { Spool, SpooledTurn } from "./spool.js";
 import type { Touched } from "./touched.js";
-import { gitRunner, sightings, verifyItems, type Verdict } from "./verify.js";
+import { gitRunner, sightings, verifyDetailed, type Detail, type Verdict } from "./verify.js";
 
 // Checks that need the checkout: verification of items, the search for instruction files, and the
 // conventions the harness already reads from a committed AGENTS.md block.
 export interface LocalChecks {
-  verify(items: readonly Item[]): Map<string, Verdict>;
+  // A verdict per item, with the reason when the checkout found one (CLI 1.30 and later).
+  verify(items: readonly Item[]): Map<string, Verdict | Detail>;
   instructionFiles(): string[];
   // Token size of each instruction file, for the budget line under the inject header.
   instructionTokens?(): Array<{ file: string; tokens: number }>;
@@ -30,7 +31,7 @@ export interface LocalChecks {
 export function localChecks(root: string, harness?: string): LocalChecks {
   const git = gitRunner(root);
   return {
-    verify: (items) => verifyItems(items, root, { git }),
+    verify: (items) => verifyDetailed(items, root, { git }),
     instructionFiles: () => instructionFiles(git),
     instructionTokens: () => instructionTokens(root, instructionFiles(git)),
     committedConventions: () => (harness ? committedConventions(root, harness) : null),
@@ -80,6 +81,11 @@ const EDIT_WAIT_MS = 1000;
 const STALE_LIST_MAX = 20;
 // Harnesses that feed the nudge back as a user prompt (Cursor) match on this to keep it out of the capture.
 export const NUDGE_PREFIX = "Meshpoint checkpoint due";
+const STALE_NUDGE_MAX = 3;
+
+function toDetails(m: ReadonlyMap<string, Verdict | Detail>): Map<string, Detail> {
+  return new Map([...m].map(([id, d]) => [id, typeof d === "string" ? { verdict: d } : d]));
+}
 
 type SendResult = "ok" | "failed" | "unauthorized";
 
@@ -114,22 +120,25 @@ export class Tap {
           if (!is401(err) || !(await this.reauth())) throw err;
           return this.client(this.repo.branch).sessionStart({ budget: ALL_ITEMS_BUDGET, packages });
         });
-      const verdicts = this.deps.local ? this.deps.local.verify(recall.items) : new Map<string, Verdict>();
+      const details = toDetails(this.deps.local ? this.deps.local.verify(recall.items) : new Map<string, Verdict>());
+      const verdicts = new Map([...details].map(([id, d]) => [id, d.verdict]));
+      const notes = Object.fromEntries([...details].flatMap(([id, d]) => (d.note ? [[id, d.note]] : [])));
       this.deps.cache?.saveRecall(this.deps.session, {
         project: this.repo.project,
         branch: this.repo.branch,
         items: recall.items,
         verdicts: Object.fromEntries(verdicts),
+        notes,
         at: this.now(),
       });
-      const report = sightings(verdicts);
-      const sent = report.length > 0 ? this.client(this.repo.branch).verify(report).catch(() => undefined) : Promise.resolve(undefined);
+      const report = sightings(details);
+      const sent = report.length > 0 ? this.client(this.repo.branch).verify(report, this.deps.session).catch(() => undefined) : Promise.resolve(undefined);
       const teammates = await Promise.race([
         presence,
         new Promise<Presence[]>((r) => setTimeout(() => r([]), this.deps.presenceWaitMs ?? DEFAULT_PRESENCE_WAIT_MS)),
       ]);
       const injected: InjectStats = { items: 0, tokens: 0 };
-      let text = renderInject(this.repo, recall, teammates, this.now(), verdicts, this.deps.local?.committedConventions?.() ?? null, injected, this.deps.local?.committedPrinciples?.() ?? null);
+      let text = renderInject(this.repo, recall, teammates, this.now(), verdicts, this.deps.local?.committedConventions?.() ?? null, injected, this.deps.local?.committedPrinciples?.() ?? null, notes);
       if (injected.items > 0) {
         this.deps.health?.record(this.repo.project, "inject", true, 0, this.now(), injected.tokens);
         // Second line of the block: what this inject costs beside the instruction files the harness reads anyway.
@@ -205,8 +214,10 @@ export class Tap {
     // other projects that name this file, and writes held for review, only ever come from the origin.
     const fetched = ctx?.items ?? [];
     const own = cached ? itemsForFile(cached.items, cached.verdicts, rel) : fetched.filter((i) => !i.from_project && !i.pending);
-    const items = [...own, ...fetched.filter((i) => i.from_project || i.pending)];
-    return { out: renderEditNotice(rel, items, ctx?.presence ?? [], this.now(), warnings), reached: ctx !== null, items: items.length };
+    // Items this checkout found stale that name the file come last, with the reason.
+    const stale = cached ? staleForFile(cached.items, cached.verdicts, rel) : [];
+    const items = [...own, ...fetched.filter((i) => i.from_project || i.pending), ...stale];
+    return { out: renderEditNotice(rel, items, ctx?.presence ?? [], this.now(), warnings, cached ? detailsOf(cached) : new Map()), reached: ctx !== null, items: items.length };
   }
 
   async user(prompt: string): Promise<void> {
@@ -228,15 +239,27 @@ export class Tap {
   // ignored one from repeating on every reply.
   // Corrections the user typed since the branch's last checkpoint ride along as quotes, so the
   // agent writes what the user meant instead of what it remembers.
+  // Items this checkout found stale ride along, once per session on their own when no checkpoint
+  // is due, so they get retracted or rewritten instead of waiting for the next session to see them.
   nudge(entries: readonly TranscriptEntry[]): string | null {
     this.countCorrection(entries);
     const due = this.deps.checkpoints.due(this.deps.session, this.repo.project, this.repo.branch, entries);
-    if (!due) return null;
+    const stale = this.staleLine();
+    if (!due) return stale && this.deps.cache?.firstStaleNudge(this.deps.session) ? `Meshpoint: ${stale} Fix them, then continue.` : null;
     this.deps.checkpoints.markNudge(this.deps.session, this.now());
     const since = this.deps.checkpoints.lastCheckpoint(this.repo.project, this.repo.branch);
     const corrections = renderCorrections(detectCorrections(entries, since), (p) => this.relative(p));
     const why = due.turns >= CHECKPOINT_TURNS || due.chars >= CHECKPOINT_CHARS ? `${due.turns} replies since the last one` : `${due.corrections} corrections since the last one`;
-    return `${NUDGE_PREFIX} (${why}). ${corrections ? `${corrections} ` : ""}Run the ${SKILL_NAME} skill now, then continue.`;
+    return `${NUDGE_PREFIX} (${why}). ${corrections ? `${corrections} ` : ""}${stale ? `${stale} ` : ""}Run the ${SKILL_NAME} skill now, then continue.`;
+  }
+
+  private staleLine(): string {
+    const cached = this.deps.cache?.loadRecall(this.deps.session);
+    if (!cached) return "";
+    const stale = cached.items.filter((i) => !i.retracted && cached.verdicts[i.id] === "stale");
+    if (stale.length === 0) return "";
+    const shown = stale.slice(0, STALE_NUDGE_MAX).map((i) => `${i.id.slice(0, ID_PREFIX_CHARS)} ${i.title}${cached.notes?.[i.id] ? ` (${cached.notes[i.id]})` : ""}`);
+    return `${stale.length} item${stale.length === 1 ? " looks" : "s look"} stale in this checkout: ${shown.join("; ")}${stale.length > STALE_NUDGE_MAX ? "; and more" : ""}. Retract each with \`meshpoint items retract <id>\` or write the corrected item with \`--supersedes <id>\`.`;
   }
 
   // The prompt the latest reply answered counts once as a `correction` run when it reads as one,
@@ -391,10 +414,10 @@ function estimateTokens(item: Pick<Item, "title" | "body">): number {
   return Math.ceil((item.title.length + item.body.length) / 4) + 8;
 }
 
-// Items arrive ranked from the platform; the budget cut happens here. Stale items (a referenced
-// file is gone in this checkout) leave the list for a short section of their own; suspect items
-// (a referenced file changed since) stay, marked. Items the platform already marks suspect from
-// other checkouts carry the mark too.
+// Items arrive ranked from the platform; the budget cut happens here. Stale items (what the item
+// quotes, or a file it names, is gone in this checkout) leave the list for a short section of their
+// own that says what is gone; suspect items (the quoted line changed, or the file moved) stay,
+// marked. Items the platform already marks suspect from other checkouts carry the mark too.
 // What the inject carried, for the usage counts.
 export interface InjectStats {
   items: number;
@@ -419,7 +442,7 @@ export function principlesLines(markdown: string): string[] {
     .split("\n");
 }
 
-export function renderInject(repo: RepoContext, recall: RecallWithPrinciples, presence: Presence[], now: number, verdicts: ReadonlyMap<string, Verdict> = new Map(), committed: CommittedConventions | null = null, stats?: InjectStats, principlesFile: string | null = null): string {
+export function renderInject(repo: RepoContext, recall: RecallWithPrinciples, presence: Presence[], now: number, verdicts: ReadonlyMap<string, Verdict> = new Map(), committed: CommittedConventions | null = null, stats?: InjectStats, principlesFile: string | null = null, notes: Readonly<Record<string, string>> = {}): string {
   const principles = recall.principles ?? null;
   if (recall.items.length === 0 && !recall.checkpoint && presence.length === 0 && !principles) return "";
   const lines: string[] = [`# Meshpoint: ${repo.project} @ ${repo.branch}`];
@@ -477,14 +500,14 @@ export function renderInject(repo: RepoContext, recall: RecallWithPrinciples, pr
   }
   if (own.length > 0 || inFile > 0) {
     const marked = own.some((i) => isSuspect(i, verdicts));
-    const notes = own.length > 0 ? [`first column is the item id${marked ? ", ? means a referenced file changed since" : ""}`] : [];
-    if (inFile > 0) notes.push(`${inFile} convention${inFile === 1 ? " is" : "s are"} in ${committed!.file}`);
-    lines.push("", `## Team knowledge (${own.length > 0 ? `${own.length}; ` : ""}${notes.join("; ")})`);
+    const legend = own.length > 0 ? [`first column is the item id${marked ? ", ? means the code it quotes moved or changed since" : ""}`] : [];
+    if (inFile > 0) legend.push(`${inFile} convention${inFile === 1 ? " is" : "s are"} in ${committed!.file}`);
+    lines.push("", `## Team knowledge (${own.length > 0 ? `${own.length}; ` : ""}${legend.join("; ")})`);
     for (const i of own) lines.push(`- ${i.id.slice(0, ID_PREFIX_CHARS)}${isSuspect(i, verdicts) ? "?" : ""} [${i.kind}] ${i.title}: ${i.body}`);
   }
   if (stale.length > 0) {
-    lines.push("", "## Possibly stale (a referenced file is gone; verify, then retract or rewrite)");
-    for (const i of stale.slice(0, STALE_LIST_MAX)) lines.push(`- ${i.id.slice(0, ID_PREFIX_CHARS)} [${i.kind}] ${i.title}`);
+    lines.push("", "## Possibly stale (what each quotes is gone from this checkout; verify, then retract or rewrite)");
+    for (const i of stale.slice(0, STALE_LIST_MAX)) lines.push(`- ${i.id.slice(0, ID_PREFIX_CHARS)} [${i.kind}] ${i.title}${notes[i.id] ? `: ${notes[i.id]}` : ""}`);
   }
   return lines.join("\n");
 }

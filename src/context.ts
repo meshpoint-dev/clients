@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { isExpired, type Item, type Presence } from "@meshpoint/sdk";
-import type { Verdict } from "./verify.js";
+import type { Detail, Verdict } from "./verify.js";
 
 // Per-session state for the edit hook: the branch's items as seen at session start (with the
 // local verdicts) and the files already noticed, so one file gets one notice per session.
@@ -13,7 +13,13 @@ export interface CachedRecall {
   branch: string;
   items: Item[];
   verdicts: Record<string, Verdict>;
+  // Why an item is stale or suspect in this checkout, by id (CLI 1.30 and later).
+  notes?: Record<string, string>;
   at: number;
+}
+
+export function detailsOf(cached: Pick<CachedRecall, "verdicts" | "notes">): Map<string, Detail> {
+  return new Map(Object.entries(cached.verdicts).map(([id, verdict]) => [id, { verdict, ...(cached.notes?.[id] ? { note: cached.notes[id] } : {}) }]));
 }
 
 function safe(name: string): string {
@@ -47,6 +53,11 @@ export class SessionCache {
     } catch {
       return null;
     }
+  }
+
+  // True once per session: the stale-items reminder at a reply boundary when no checkpoint is due.
+  firstStaleNudge(session: string): boolean {
+    return this.firstEdit(session, "\u0000stale-nudge");
   }
 
   // True the first time a file is seen in the session; false afterwards.
@@ -85,6 +96,17 @@ export class SessionCache {
 // locally stale, ranked the way recall ranks them (kind weight, then recency, then confirmations).
 const KIND_WEIGHT: Record<string, number> = { decision: 5, gotcha: 4, convention: 3, fact: 2, status: 2, todo: 1 };
 
+// Items that name the file and look stale in this checkout: the edit is the moment to fix them.
+export const STALE_EDIT_ITEMS_MAX = 2;
+
+export function staleForFile(items: readonly Item[], verdicts: Readonly<Record<string, Verdict>>, filePath: string, now = Date.now()): Item[] {
+  return items
+    .filter((i) => !i.retracted && i.state !== "dropped" && i.state !== "superseded" && !isExpired(i, now) && verdicts[i.id] === "stale")
+    .filter((i) => i.refs.includes(filePath) || i.paths.includes(filePath))
+    .sort((a, b) => b.created_at - a.created_at)
+    .slice(0, STALE_EDIT_ITEMS_MAX);
+}
+
 export function itemsForFile(items: readonly Item[], verdicts: Readonly<Record<string, Verdict>>, filePath: string, now = Date.now()): Item[] {
   return items
     .filter((i) => !i.retracted && i.state !== "dropped" && i.state !== "superseded" && !isExpired(i, now) && EDIT_KINDS.has(i.kind) && verdicts[i.id] !== "stale")
@@ -98,13 +120,21 @@ function age(ms: number): string {
   return m < 1 ? "just now" : `${m}m ago`;
 }
 
-// The notice injected around an edit, or "" when there is nothing to say.
-export function renderEditNotice(filePath: string, items: readonly Item[], presence: readonly Presence[], now: number, warnings: readonly string[] = []): string {
+// The notice injected around an edit, or "" when there is nothing to say. An item this checkout
+// found stale or suspect says why, so the agent fixes or retracts it while it has the file open.
+export function renderEditNotice(filePath: string, items: readonly Item[], presence: readonly Presence[], now: number, warnings: readonly string[] = [], details: ReadonlyMap<string, Detail> = new Map()): string {
   if (items.length === 0 && presence.length === 0 && warnings.length === 0) return "";
   const lines = [`Meshpoint, ${filePath}:`, ...warnings];
   for (const p of presence) lines.push(`- ${p.user}'s ${p.agent} edited this file ${age(now - p.updated_at)} on ${p.branch}.`);
-  for (const i of items) lines.push(`- [${i.kind}] ${i.title}: ${i.body}${i.from_project ? ` (from ${projectLabel(i.from_project)})` : ""}${i.pending ? " (held for review; not yet the team's)" : ""}`);
+  for (const i of items) lines.push(`- [${i.kind}] ${i.title}: ${i.body}${i.from_project ? ` (from ${projectLabel(i.from_project)})` : ""}${i.pending ? " (held for review; not yet the team's)" : ""}${verdictSuffix(i.id, details)}`);
   return lines.join("\n");
+}
+
+export function verdictSuffix(id: string, details: ReadonlyMap<string, Detail>): string {
+  const d = details.get(id);
+  if (!d?.note) return "";
+  if (d.verdict === "stale") return ` (possibly stale: ${d.note}; verify, then retract ${id.slice(0, 8)} or write the corrected item with --supersedes ${id.slice(0, 8)})`;
+  return d.verdict === "suspect" ? ` (? ${d.note})` : "";
 }
 
 // `github.com--acme--api` reads as `acme/api`.

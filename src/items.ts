@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import path from "node:path";
-import { KINDS, MeshpointClient, ORG_BRANCH, ORG_PROJECT, UPSTREAM_PROJECT, type Check, type Item, type ItemInput, type Kind, type PutResult } from "@meshpoint/sdk";
+import { readFileSync } from "node:fs";
+import { KINDS, MeshpointClient, ORG_BRANCH, ORG_PROJECT, UPSTREAM_PROJECT, type Anchor, type Check, type Item, type ItemInput, type Kind, type PutResult } from "@meshpoint/sdk";
+import { deriveAnchors, lineRanges, parseAnchorFlag } from "./anchors.js";
 import type { Checkpoints } from "./checkpoints.js";
 import type { Config, RepoContext } from "./config.js";
 import { directDependencies } from "./lockfile.js";
@@ -23,9 +25,20 @@ export interface ItemDraft {
   supersedes?: string[];
   // Rule for the edit hook: files matching glob, text matching pattern; block denies the edit.
   check?: Check;
+  // Quotes that pin the item to its files, given by hand; the rest are read from the text.
+  anchors?: Array<{ path: string; text: string }>;
 }
 
 const CHECK_MAX = 256;
+const ANCHORS_EXPLICIT_MAX = 6;
+
+function withAnchor(d: ItemDraft, i: number | string, raw: unknown): ItemDraft {
+  if (typeof raw !== "string") throw new Error(`item ${i}: anchor must be <path>:<text>`);
+  const a = parseAnchorFlag(raw);
+  const anchors = [...(d.anchors ?? []), a];
+  if (anchors.length > ANCHORS_EXPLICIT_MAX) throw new Error(`item ${i}: at most ${ANCHORS_EXPLICIT_MAX} anchors`);
+  return { ...d, anchors };
+}
 
 function withCheck(d: ItemDraft, i: number | string, glob: unknown, pattern: unknown, block: unknown = undefined): ItemDraft {
   if (typeof glob !== "string" || !glob.trim() || glob.length > CHECK_MAX) throw new Error(`item ${i}: check glob must be 1-${CHECK_MAX} characters`);
@@ -93,6 +106,9 @@ export function parseItemArgs(args: readonly string[]): ItemDraft[] {
       i += 2;
     } else if (arg === "--block" && last >= 0) {
       drafts[last] = withBlock(drafts[last] as ItemDraft, last);
+    } else if (arg === "--anchor" && last >= 0) {
+      drafts[last] = withAnchor(drafts[last] as ItemDraft, last, args[i + 1]);
+      i += 1;
     } else throw new Error(`unexpected argument ${arg}`);
   }
   if (drafts.length === 0) throw new Error("no items");
@@ -116,6 +132,7 @@ export function parseItems(raw: string): ItemDraft[] {
     if (v.key !== undefined && v.key !== "") d = withKey(d, i, v.key);
     if (v.supersedes !== undefined) d = withSupersedes(d, i, v.supersedes);
     if (isRecord(v.check)) d = withCheck(d, i, v.check.glob, v.check.pattern, v.check.block);
+    if (Array.isArray(v.anchors)) for (const a of v.anchors) d = withAnchor(d, i, isRecord(a) && typeof a.path === "string" && typeof a.text === "string" ? `${a.path}:${a.text}` : a);
     return d;
   });
 }
@@ -152,6 +169,8 @@ export interface PutDeps extends ItemDeps {
   touched?: Touched;
   now?: () => number;
   exists?: (abs: string) => boolean;
+  // A file's content from the working tree, or null; anchors are looked for in it.
+  read?: (abs: string) => string | null;
   sha?: (root: string) => string;
 }
 
@@ -162,6 +181,7 @@ export interface WrittenItem {
   kind: Kind;
   title: string;
   refs: string[];
+  anchors?: Anchor[];
   check?: Check;
 }
 
@@ -169,13 +189,16 @@ export interface PutOutcome extends PutResult {
   // Ids the platform held for review (sdk 1.16.0 names them; older answers leave the field out).
   held_ids?: string[];
   missing: string[];
+  // Anchors given by hand whose text is not in the file, as `path:text`.
+  unanchored?: string[];
   items: WrittenItem[];
 }
 
-// Each item gets its refs (paths named in its text that exist in the checkout), the paths edited
-// since the branch's last checkpoint, and HEAD. Path-like tokens that resolve to nothing come
-// back as `missing` so the writer can fix a typo. Supersedes prefixes are resolved against the
-// branch's live items before the write, the way retract resolves them.
+// Each item gets its refs (paths named in its text that exist in the checkout), its anchors (quotes
+// from its text found in those files, plus any given by hand), the paths edited since the branch's
+// last checkpoint, and HEAD. Path-like tokens that resolve to nothing come back as `missing` so the
+// writer can fix a typo. Supersedes prefixes are resolved against the branch's live items before the
+// write, the way retract resolves them.
 export async function putItems(drafts: ItemDraft[], deps: PutDeps): Promise<PutOutcome> {
   const now = deps.now ?? Date.now;
   const org = deps.scope !== undefined;
@@ -185,20 +208,51 @@ export async function putItems(drafts: ItemDraft[], deps: PutDeps): Promise<PutO
   const paths = org ? [] : (deps.touched?.since(project, branch, since) ?? []);
   const commit_sha = org ? "" : (deps.sha ?? headSha)(root);
   const missing = new Set<string>();
+  const unanchored: string[] = [];
+  const exists = deps.exists ?? ((abs: string) => readWorkingTree(abs) !== null);
+  const read = deps.read ?? readWorkingTree;
   const items: ItemInput[] = [];
   for (const d of drafts) {
-    const { supersedes: prefixes, ...rest } = d;
-    const found = org ? { refs: [], missing: [] } : extractRefs(`${d.title}\n${d.body}`, root, deps.exists);
+    const { supersedes: prefixes, anchors: given, ...rest } = d;
+    const text = `${d.title}\n${d.body}`;
+    const found = org ? { refs: [], missing: [] } : extractRefs(text, root, deps.exists);
     for (const m of found.missing) missing.add(m);
     const supersedes = prefixes ? await resolveIds(prefixes, deps, client) : undefined;
-    items.push({ id: randomUUID(), ...rest, refs: found.refs, paths, ...(commit_sha ? { commit_sha } : {}), ...(supersedes ? { supersedes } : {}), ...(deps.scope === "upstream" ? { range: deps.range ?? "" } : {}) });
+    const anchors = org ? [] : anchorsFor(text, found.refs, given ?? [], root, exists, read, unanchored);
+    items.push({ id: randomUUID(), ...rest, refs: found.refs, ...(anchors.length > 0 ? { anchors } : {}), paths, ...(commit_sha ? { commit_sha } : {}), ...(supersedes ? { supersedes } : {}), ...(deps.scope === "upstream" ? { range: deps.range ?? "" } : {}) });
   }
   const out = (await client.putItems(items)) as PutResult & { held_ids?: string[] };
   if (!org) {
     deps.checkpoints.markCheckpoint(project, branch, now());
     deps.touched?.clear(project, branch);
   }
-  return { ...out, missing: [...missing], items: items.map((i) => ({ id: i.id, kind: i.kind, title: i.title, refs: i.refs ?? [], ...(i.check ? { check: i.check } : {}) })) };
+  return { ...out, missing: [...missing], unanchored, items: items.map((i) => ({ id: i.id, kind: i.kind, title: i.title, refs: i.refs ?? [], ...(i.anchors ? { anchors: i.anchors } : {}), ...(i.check ? { check: i.check } : {}) })) };
+}
+
+function readWorkingTree(abs: string): string | null {
+  try {
+    return readFileSync(abs, "utf8");
+  } catch {
+    return null;
+  }
+}
+
+// Explicit anchors first (a path that is a ref or exists, text found in the file), then line ranges
+// written as `path:L10-L20`, then quotes from the text found in the refs.
+function anchorsFor(text: string, refs: string[], given: ReadonlyArray<{ path: string; text: string }>, root: string, exists: (abs: string) => boolean, read: (abs: string) => string | null, unanchored: string[]): Anchor[] {
+  const explicit: Anchor[] = [];
+  for (const g of given) {
+    const content = read(path.join(root, g.path));
+    if (content === null || !content.includes(g.text)) {
+      unanchored.push(`${g.path}:${g.text}`);
+      continue;
+    }
+    explicit.push({ path: g.path, text: g.text });
+    if (!refs.includes(g.path)) refs.push(g.path);
+  }
+  const ranges = lineRanges(text, (rel) => exists(path.join(root, rel)));
+  for (const r of ranges) if (!refs.includes(r.path)) refs.push(r.path);
+  return deriveAnchors(text, refs, (rel) => read(path.join(root, rel)), [...explicit, ...ranges]);
 }
 
 // The receipt a write answers in the harness: what landed, with id prefixes the agent can quote or
@@ -228,11 +282,18 @@ export function renderReceipt(out: PutOutcome, where: { project: string; branch:
   }
   if (out.superseded > 0) lines.push(`Superseded ${out.superseded}: ${(out.superseded_ids ?? []).map((id) => id.slice(0, ID_PREFIX_CHARS)).join(", ") || "earlier items"}.`);
   if (out.missing.length > 0) lines.push(`Not found in the checkout, so not linked: ${out.missing.join(", ")}.`);
+  if (out.unanchored && out.unanchored.length > 0) lines.push(`Anchor text not in the file, so not pinned: ${out.unanchored.join(", ")}.`);
   return lines.join("\n");
 }
 
+// Pins read as `matchesGlob` in src/checks.ts; a line range as src/x.ts:L10-L20.
+function pins(anchors: readonly Anchor[] | undefined): string {
+  if (!anchors || anchors.length === 0) return "";
+  return `; pinned to ${anchors.map((a) => (a.text ? `\`${a.text}\` in ${a.path}` : `${a.path}:L${a.lines?.[0]}-L${a.lines?.[1]}`)).join(", ")}`;
+}
+
 function receiptLine(i: WrittenItem): string {
-  return `- ${i.id.slice(0, ID_PREFIX_CHARS)} [${i.kind}] ${i.title}${i.refs.length > 0 ? ` (${i.refs.join(", ")})` : ""}${i.check ? ` check ${i.check.glob}` : ""}`;
+  return `- ${i.id.slice(0, ID_PREFIX_CHARS)} [${i.kind}] ${i.title}${i.refs.length > 0 ? ` (${i.refs.join(", ")}${pins(i.anchors)})` : ""}${i.check ? ` check ${i.check.glob}` : ""}`;
 }
 
 // Resolves inject-style id prefixes against the branch's live items; ambiguous or unknown is an

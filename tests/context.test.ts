@@ -78,3 +78,34 @@ describe("budget line", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 });
+
+describe("stale items at the edit", async () => {
+  const { renderEditNotice, staleForFile, verdictSuffix } = await import("../src/context.js");
+  const base = { branch: "master", body: "b", created_at: 5, confirmations: 0, retracted: 0, provenance: "", paths: [], commit_sha: "", state: "ok" as const, verified_at: 0, stale_count: 0, key: "", superseded_by: "", confirmed_at: 0 };
+  const items = [
+    { ...base, id: "s1", kind: "fact" as const, title: "Old quote", refs: ["src/a.ts"] },
+    { ...base, id: "s2", kind: "todo" as const, title: "Old todo", refs: ["src/a.ts"], created_at: 9 },
+    { ...base, id: "ok", kind: "gotcha" as const, title: "Fine", refs: ["src/a.ts"] },
+    { ...base, id: "s3", kind: "fact" as const, title: "Elsewhere", refs: ["src/b.ts"] },
+  ];
+  const verdicts = { s1: "stale" as const, s2: "stale" as const, s3: "stale" as const, ok: "verified" as const };
+
+  it("lists stale items naming the file, newest first, of any kind", () => {
+    expect(staleForFile(items, verdicts, "src/a.ts", 10).map((i) => i.id)).toEqual(["s2", "s1"]);
+    expect(staleForFile(items, {}, "src/a.ts", 10)).toEqual([]);
+  });
+
+  it("says why an item is stale or suspect and how to fix it", () => {
+    const details = new Map([
+      ["s1", { verdict: "stale" as const, note: "quoted `oldName` no longer in src/a.ts" }],
+      ["ok", { verdict: "suspect" as const, note: "the line holding `x` in src/a.ts changed since" }],
+      ["s2", { verdict: "stale" as const }],
+    ]);
+    expect(verdictSuffix("s1", details)).toBe(" (possibly stale: quoted `oldName` no longer in src/a.ts; verify, then retract s1 or write the corrected item with --supersedes s1)");
+    expect(verdictSuffix("ok", details)).toBe(" (? the line holding `x` in src/a.ts changed since)");
+    expect(verdictSuffix("s2", details)).toBe("");
+    expect(renderEditNotice("src/a.ts", [items[2]!, items[0]!], [], 10, [], details)).toBe(
+      "Meshpoint, src/a.ts:\n- [gotcha] Fine: b (? the line holding `x` in src/a.ts changed since)\n- [fact] Old quote: b (possibly stale: quoted `oldName` no longer in src/a.ts; verify, then retract s1 or write the corrected item with --supersedes s1)",
+    );
+  });
+});
