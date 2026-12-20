@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.33.0
+
+Rules at the point of action. `--applies <glob>` after an item names the files it holds for; the edit hook shows the item before any write to a matching file, above the file's own items, with nothing to pattern-match (`--applies 'src/routes/**'` for "handlers return a Response, never throw"). Two such items per edit at most, on top of the two the file's refs select. In the study this follows, rules shown just before the write were violated 1.7% of the time against 38.1% for the same rules shown at session start.
+
+The session-start inject and every edit notice that lists items now end with one precedence sentence: if an item disagrees with the code in this checkout, the code is right; say so, then confirm, retract or rewrite the item. One such sentence moved agents from following a stale instruction file 96% of the time to following the code 91% of the time in the study it comes from. The inject lists rules first: conventions (blocking ones at the top), then gotchas, decisions, the status, facts, todos; the token budget drops from the end.
+
+Needs @meshpoint/sdk 1.21.0 and a platform that stores `applies` (2026-12-20).
+
 ## 1.32.0
 
 A changed line counts. An item whose quoted line changed since it was written used to carry a `?` and nothing else; the memory regression benchmark showed agents read that as no mark. It now joins the Possibly stale list at session start (after items whose quote is gone) and leads the edit notice with the reason and the line as it reads now ("Possibly stale, the line holding `x` in src/a.ts changed since, now `const x = 3`: ..."). The way out when the item still holds is `meshpoint items confirm <id>`, which now pins the item to this checkout: the CLI derives its anchors again at HEAD and sends them with the commit, and the platform (same day) stores them and clears the mark. A file that moved, and a line range that changed on an item without quotes, keep the `?`.

@@ -9,6 +9,7 @@ import { connectCursor, CURSOR_EVENTS, CURSOR_TAP_COMMAND, cursorPaths } from ".
 import { runCursorTap } from "../src/cursor/tap.js";
 import { parseCursorTranscript } from "../src/cursor/transcript.js";
 import { FLUSH_AFTER_MS, Spool } from "../src/spool.js";
+import { PRECEDENCE_LINE } from "../src/context.js";
 
 type Call = { method: string; url: string; body: any };
 
@@ -107,7 +108,7 @@ describe("cursor tap", () => {
   it("answers postToolUse on a file edit with the file notice as additional_context", async () => {
     const d = deps();
     const out = JSON.parse(await runCursorTap(payload("postToolUse", { tool_name: "edit_file", tool_input: { file_path: "/repo/src/x.ts" } }), d));
-    expect(out).toEqual({ additional_context: "Meshpoint, src/x.ts:\n- [gotcha] Mind the lock: held across awaits" });
+    expect(out).toEqual({ additional_context: "Meshpoint, src/x.ts:\n- [gotcha] Mind the lock: held across awaits\n" + PRECEDENCE_LINE });
     expect(calls.at(-1)?.url).toContain("/v1/context?project=github.com--acme--web&branch=master&path=src%2Fx.ts");
     expect(await runCursorTap(payload("postToolUse", { tool_name: "shell", tool_input: { command: "ls" } }), d)).toBe("{}");
   });

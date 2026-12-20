@@ -54,6 +54,15 @@ describe("items put", () => {
     expect(() => parseItems('[{"kind":"convention","title":"T","body":"B","check":{"glob":"*.py","pattern":"x","block":"yes"}}]')).toThrow(/check block/);
   });
 
+  it("takes --applies glob after an item, in arguments and in JSON, and rejects an empty or long one", () => {
+    expect(parseItemArgs(["--item", "convention", "Handlers return a Response", "never throw", "--applies", "src/routes/**"])).toEqual([{ kind: "convention", title: "Handlers return a Response", body: "never throw", applies: "src/routes/**" }]);
+    expect(parseItemArgs(["--item", "convention", "T", "B", "--check", "*.ts", "x", "--applies", "src/**"])).toEqual([{ kind: "convention", title: "T", body: "B", check: { glob: "*.ts", pattern: "x" }, applies: "src/**" }]);
+    expect(() => parseItemArgs(["--item", "convention", "T", "B", "--applies", " "])).toThrow(/applies glob/);
+    expect(() => parseItemArgs(["--item", "convention", "T", "B", "--applies", "x".repeat(300)])).toThrow(/applies glob/);
+    expect(parseItems('[{"kind":"convention","title":"T","body":"B","applies":"src/**/*.ts"}]')).toEqual([{ kind: "convention", title: "T", body: "B", applies: "src/**/*.ts" }]);
+    expect(parseItems('[{"kind":"convention","title":"T","body":"B","applies":""}]')).toEqual([{ kind: "convention", title: "T", body: "B" }]);
+  });
+
   it("writes organization-scope items with no checkout ties and no checkpoint", async () => {
     const calls: { url: string; body: any }[] = [];
     const fetchImpl = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {

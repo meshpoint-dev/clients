@@ -35,6 +35,7 @@ meshpoint items retract 3f9c1a2b     # retract by id or unique id prefix
 meshpoint items confirm 3f9c1a2b     # confirm by id or prefix (counts toward rank)
 meshpoint items put --item decision 'New choice' 'Why.' --supersedes 7d0e44aa   # replaces the old item
 meshpoint items put --item convention 'Use rg' 'Not grep.' --check '**/*.sh' '\bgrep\b'  # the edit hook warns when a matching change contains the pattern
+meshpoint items put --item convention 'Handlers return a Response' 'Never throw from a route.' --applies 'src/routes/**'  # the edit hook shows it before any write to a matching file
 meshpoint items put --item convention 'Tests: pnpm test' 'scripts.test' --key test-runner  # stable slot
 ```
 

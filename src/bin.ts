@@ -109,7 +109,7 @@ const USAGE = `meshpoint <command>
                                            directory
   items put [--org | --package <name[@range]>] [--json]
             --item <kind> <title> <body> [--key <slot>] [--supersedes <id>[,<id>]]
-            [--check <glob> <pattern> [--block]] [--anchor <path>:<text>] [--item ...]
+            [--check <glob> <pattern> [--block]] [--applies <glob>] [--anchor <path>:<text>] [--item ...]
   items put --file <path> | items put < items.json
                                            prints a receipt: each item with its id, what was superseded,
                                            what is held for review (--json for the raw answer)

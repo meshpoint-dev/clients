@@ -5,7 +5,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runClaudeCodeTap, type TapDeps } from "../src/claude-code/tap.js";
 import { CHECKPOINT_TURNS, Checkpoints } from "../src/checkpoints.js";
-import { SessionCache } from "../src/context.js";
+import { PRECEDENCE_LINE, SessionCache } from "../src/context.js";
 import { FLUSH_AFTER_MS, Spool } from "../src/spool.js";
 import type { LocalChecks } from "../src/tap.js";
 import { Touched } from "../src/touched.js";
@@ -156,6 +156,9 @@ describe("claude code tap", () => {
     expect(text.split("\n")[1]).toMatch(/^Budget: 3 items, ~\d+ tokens; CLAUDE\.md ~4,200 tokens\.$/);
     expect(text).toContain("- d1aaaaaa [decision] Use KV: edge speed");
     expect(text).not.toContain("g1aaaaaa? [gotcha]");
+    // Rules first: the convention leads the list, the precedence sentence stands above the items.
+    expect(text.indexOf("c1aaaaaa [convention]")).toBeLessThan(text.indexOf("d1aaaaaa [decision]"));
+    expect(text.indexOf(PRECEDENCE_LINE)).toBeLessThan(text.indexOf("## Team knowledge"));
     expect(text).toContain("- s1aaaaaa? [fact] Server says suspect: x");
     expect(text).toContain("## Possibly stale (what each quotes is gone from this checkout, or the line holding it changed; verify, then confirm, retract or rewrite)\n- f1aaaaaa [fact] Node 22\n- g1aaaaaa [gotcha] Lock order: the line holding `lock` in src/lock.ts changed since");
     expect(text).not.toContain("Node 22: ci pins it");
@@ -184,7 +187,7 @@ describe("claude code tap", () => {
     const edit = JSON.parse(await runClaudeCodeTap(payload("PreToolUse", { tool_name: "Edit", tool_input: { file_path: "/repo/src/lock.ts" } }), d));
     expect(edit.hookSpecificOutput).toEqual({
       hookEventName: "PreToolUse",
-      additionalContext: "Meshpoint, src/lock.ts:\n- alice's codex edited this file 1m ago on feature/x.\n- Possibly stale, the line holding `lock` in src/lock.ts changed since, now `const lock = 2;`: [gotcha] Lock order: a before b Verify, then confirm g1aaaaaa if it still holds, else retract g1aaaaaa or write the corrected item with --supersedes g1aaaaaa.\n- [convention] Lock files are owned by api: Change src/lock.ts in api first. (from acme/api)",
+      additionalContext: "Meshpoint, src/lock.ts:\n- alice's codex edited this file 1m ago on feature/x.\n- Possibly stale, the line holding `lock` in src/lock.ts changed since, now `const lock = 2;`: [gotcha] Lock order: a before b Verify, then confirm g1aaaaaa if it still holds, else retract g1aaaaaa or write the corrected item with --supersedes g1aaaaaa.\n- [convention] Lock files are owned by api: Change src/lock.ts in api first. (from acme/api)\n" + PRECEDENCE_LINE,
     });
     expect(calls.at(-1)?.url).toContain("/v1/context?project=github.com--acme--web&branch=master&path=src%2Flock.ts");
     expect(await runClaudeCodeTap(payload("PreToolUse", { tool_name: "Edit", tool_input: { file_path: "/repo/src/lock.ts" } }), d)).toBe("{}");

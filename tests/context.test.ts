@@ -4,7 +4,7 @@ import path from "node:path";
 import type { Item } from "@meshpoint/sdk";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Detail } from "../src/verify.js";
-import { budgetLine, instructionFiles, instructionTokens, itemsForFile, renderEditNotice, renderImportNudge, SessionCache } from "../src/context.js";
+import { budgetLine, instructionFiles, instructionTokens, itemsForFile, PRECEDENCE_LINE, renderEditNotice, renderImportNudge, SessionCache } from "../src/context.js";
 
 let dir: string;
 beforeEach(() => {
@@ -34,12 +34,28 @@ describe("edit context", () => {
     expect(itemsForFile(items, new Map(), "src/none.ts")).toEqual([]);
   });
 
+  it("lists items whose applies glob matches the file first, two at most, on top of the file's own two", () => {
+    const items = [
+      item("g", { kind: "gotcha", refs: ["src/routes/a.ts"] }),
+      item("d", { kind: "decision", refs: ["src/routes/a.ts"] }),
+      item("c-old", { kind: "convention", applies: "src/routes/**", created_at: 1 }),
+      item("c-new", { kind: "convention", applies: "src/routes/**", created_at: 2 }),
+      item("c-third", { kind: "convention", applies: "src/**/*.ts", created_at: 0 }),
+      item("elsewhere", { kind: "convention", applies: "docs/**" }),
+      item("fact", { kind: "fact", applies: "src/**" }),
+      item("gone", { kind: "convention", applies: "src/**", retracted: 1 }),
+    ];
+    expect(itemsForFile(items, new Map(), "src/routes/a.ts", 10).map((i) => i.id)).toEqual(["c-new", "c-old", "d", "g"]);
+    expect(itemsForFile(items, new Map(), "src/other.ts", 10).map((i) => i.id)).toEqual(["c-third"]);
+    expect(itemsForFile(items, new Map(), "docs/x.md", 10).map((i) => i.id)).toEqual(["elsewhere"]);
+  });
+
   it("renders the notice with presence first and nothing when empty", () => {
     const now = 1_000_000;
     const text = renderEditNotice("src/a.ts", [item("g", { title: "Watch the lock", body: "It is held across awaits." })], [{ agent: "codex", user: "alice", branch: "feature/x", paths: ["src/a.ts"], updated_at: now - 150_000 }], now);
-    expect(text).toBe("Meshpoint, src/a.ts:\n- alice's codex edited this file 2m ago on feature/x.\n- [gotcha] Watch the lock: It is held across awaits.");
+    expect(text).toBe(`Meshpoint, src/a.ts:\n- alice's codex edited this file 2m ago on feature/x.\n- [gotcha] Watch the lock: It is held across awaits.\n${PRECEDENCE_LINE}`);
     expect(renderEditNotice("src/a.ts", [], [], now)).toBe("");
-    expect(renderEditNotice("src/a.ts", [item("h", { kind: "decision", title: "KV", body: "Edge.", pending: "imp_1" })], [], now)).toBe("Meshpoint, src/a.ts:\n- [decision] KV: Edge. (held for review; not yet the team's)");
+    expect(renderEditNotice("src/a.ts", [item("h", { kind: "decision", title: "KV", body: "Edge.", pending: "imp_1" })], [], now)).toBe(`Meshpoint, src/a.ts:\n- [decision] KV: Edge. (held for review; not yet the team's)\n${PRECEDENCE_LINE}`);
   });
 
   it("caches recall per session, notices a file once, and nudges import once per branch", () => {
@@ -118,7 +134,7 @@ describe("stale items at the edit", async () => {
     expect(verdictSuffix("ok", details)).toBe(" (? the line holding `x` in src/a.ts changed since)");
     expect(verdictSuffix("s2", details)).toBe("");
     expect(renderEditNotice("src/a.ts", [items[0]!, items[2]!, items[1]!], [], 10, [], details)).toBe(
-      "Meshpoint, src/a.ts:\n- Possibly stale, quoted `oldName` no longer in src/a.ts: [fact] Old quote: b Verify, then retract s1 or write the corrected item with --supersedes s1.\n- [gotcha] Fine: b (? the line holding `x` in src/a.ts changed since)\n- [todo] Old todo: b",
+      `Meshpoint, src/a.ts:\n- Possibly stale, quoted \`oldName\` no longer in src/a.ts: [fact] Old quote: b Verify, then retract s1 or write the corrected item with --supersedes s1.\n- [gotcha] Fine: b (? the line holding \`x\` in src/a.ts changed since)\n- [todo] Old todo: b\n${PRECEDENCE_LINE}`,
     );
   });
 });

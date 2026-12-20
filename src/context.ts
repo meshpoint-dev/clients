@@ -1,12 +1,18 @@
 import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { isExpired, type Item, type Presence } from "@meshpoint/sdk";
+import { isExpired, matchesGlob, type Item, type Presence } from "@meshpoint/sdk";
 import { changedLine, flagged, type Detail, type Verdict } from "./verify.js";
 
 // Per-session state for the edit hook: the branch's items as seen at session start (with the
 // local verdicts) and the files already noticed, so one file gets one notice per session.
 export const EDIT_ITEMS_MAX = 2;
+// Items whose `applies` glob matches the file: a second pool, listed before the file's own items.
+// A rule shown just before the write is followed far more often than one shown at session start.
+export const APPLIES_ITEMS_MAX = 2;
 export const EDIT_KINDS: ReadonlySet<string> = new Set(["gotcha", "decision", "convention"]);
+// One sentence that settles a conflict between an item and the checkout. In the study it comes from,
+// agents that saw the conflict followed the stale instruction anyway until the file said this.
+export const PRECEDENCE_LINE = "If an item disagrees with the code in this checkout, the code is right: say so, then confirm, retract or rewrite the item.";
 
 export interface CachedRecall {
   project: string;
@@ -114,11 +120,14 @@ export function staleForFile(items: readonly Item[], details: ReadonlyMap<string
 }
 
 export function itemsForFile(items: readonly Item[], details: ReadonlyMap<string, Detail>, filePath: string, now = Date.now()): Item[] {
-  return items
-    .filter((i) => !i.retracted && i.state !== "dropped" && i.state !== "superseded" && !isExpired(i, now) && EDIT_KINDS.has(i.kind) && !flagged(details.get(i.id)))
-    .filter((i) => i.refs.includes(filePath) || i.paths.includes(filePath))
-    .sort((a, b) => (KIND_WEIGHT[b.kind] ?? 0) - (KIND_WEIGHT[a.kind] ?? 0) || b.created_at - a.created_at || b.confirmations - a.confirmations)
+  const live = items.filter((i) => !i.retracted && i.state !== "dropped" && i.state !== "superseded" && !isExpired(i, now) && EDIT_KINDS.has(i.kind) && !flagged(details.get(i.id)));
+  const rank = (a: Item, b: Item) => (KIND_WEIGHT[b.kind] ?? 0) - (KIND_WEIGHT[a.kind] ?? 0) || b.created_at - a.created_at || b.confirmations - a.confirmations;
+  const applying = live.filter((i) => i.applies !== undefined && matchesGlob(i.applies, filePath)).sort(rank).slice(0, APPLIES_ITEMS_MAX);
+  const named = live
+    .filter((i) => !applying.includes(i) && (i.refs.includes(filePath) || i.paths.includes(filePath)))
+    .sort(rank)
     .slice(0, EDIT_ITEMS_MAX);
+  return [...applying, ...named];
 }
 
 function age(ms: number): string {
@@ -144,6 +153,7 @@ export function renderEditNotice(filePath: string, items: readonly Item[], prese
       lines.push(`- Possibly stale, ${d.note}${now}: [${i.kind}] ${i.title}: ${i.body}${tags} ${ask}`);
     } else lines.push(`- [${i.kind}] ${i.title}: ${i.body}${tags}${verdictSuffix(i.id, details)}`);
   }
+  if (items.length > 0) lines.push(PRECEDENCE_LINE);
   return lines.join("\n");
 }
 

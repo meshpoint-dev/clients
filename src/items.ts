@@ -25,6 +25,8 @@ export interface ItemDraft {
   supersedes?: string[];
   // Rule for the edit hook: files matching glob, text matching pattern; block denies the edit.
   check?: Check;
+  // Glob of the files the item holds for; the edit hook shows it before a write to one of them.
+  applies?: string;
   // Quotes that pin the item to its files, given by hand; the rest are read from the text.
   anchors?: Array<{ path: string; text: string }>;
 }
@@ -50,6 +52,12 @@ function withCheck(d: ItemDraft, i: number | string, glob: unknown, pattern: unk
   }
   if (block !== undefined && typeof block !== "boolean") throw new Error(`item ${i}: check block must be true or false`);
   return { ...d, check: { glob: glob.trim(), pattern, ...(block ? { block: true } : {}) } };
+}
+
+// `--applies <glob>`: the files the item holds for, shown at the edit with nothing to pattern-match.
+function withApplies(d: ItemDraft, i: number | string, glob: unknown): ItemDraft {
+  if (typeof glob !== "string" || !glob.trim() || glob.length > CHECK_MAX) throw new Error(`item ${i}: applies glob must be 1-${CHECK_MAX} characters`);
+  return { ...d, applies: glob.trim() };
 }
 
 // `--block` after a check: the edit hook denies a matching edit instead of warning (admins and owners).
@@ -86,7 +94,7 @@ function draft(i: number | string, kind: unknown, title: unknown, body: unknown)
 }
 
 // `--item <kind> <title> <body>`, repeated, each followed by optional `--key <key>`,
-// `--supersedes <id>[,<id>]` and `--check <glob> <pattern> [--block]` modifiers. Plain arguments: no JSON for a shell guard to object to.
+// `--supersedes <id>[,<id>]`, `--check <glob> <pattern> [--block]` and `--applies <glob>` modifiers. Plain arguments: no JSON for a shell guard to object to.
 export function parseItemArgs(args: readonly string[]): ItemDraft[] {
   const drafts: ItemDraft[] = [];
   for (let i = 0; i < args.length; i += 1) {
@@ -106,6 +114,9 @@ export function parseItemArgs(args: readonly string[]): ItemDraft[] {
       i += 2;
     } else if (arg === "--block" && last >= 0) {
       drafts[last] = withBlock(drafts[last] as ItemDraft, last);
+    } else if (arg === "--applies" && last >= 0) {
+      drafts[last] = withApplies(drafts[last] as ItemDraft, last, args[i + 1]);
+      i += 1;
     } else if (arg === "--anchor" && last >= 0) {
       drafts[last] = withAnchor(drafts[last] as ItemDraft, last, args[i + 1]);
       i += 1;
@@ -132,6 +143,7 @@ export function parseItems(raw: string): ItemDraft[] {
     if (v.key !== undefined && v.key !== "") d = withKey(d, i, v.key);
     if (v.supersedes !== undefined) d = withSupersedes(d, i, v.supersedes);
     if (isRecord(v.check)) d = withCheck(d, i, v.check.glob, v.check.pattern, v.check.block);
+    if (v.applies !== undefined && v.applies !== "") d = withApplies(d, i, v.applies);
     if (Array.isArray(v.anchors)) for (const a of v.anchors) d = withAnchor(d, i, isRecord(a) && typeof a.path === "string" && typeof a.text === "string" ? `${a.path}:${a.text}` : a);
     return d;
   });
@@ -226,7 +238,7 @@ export async function putItems(drafts: ItemDraft[], deps: PutDeps): Promise<PutO
     deps.checkpoints.markCheckpoint(project, branch, now());
     deps.touched?.clear(project, branch);
   }
-  return { ...out, missing: [...missing], unanchored, items: items.map((i) => ({ id: i.id, kind: i.kind, title: i.title, refs: i.refs ?? [], ...(i.anchors ? { anchors: i.anchors } : {}), ...(i.check ? { check: i.check } : {}) })) };
+  return { ...out, missing: [...missing], unanchored, items: items.map((i) => ({ id: i.id, kind: i.kind, title: i.title, refs: i.refs ?? [], ...(i.anchors ? { anchors: i.anchors } : {}), ...(i.check ? { check: i.check } : {}), ...(i.applies ? { applies: i.applies } : {}) })) };
 }
 
 function readWorkingTree(abs: string): string | null {

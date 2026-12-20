@@ -8,7 +8,7 @@ import { detectCorrections, isCorrection, renderCorrections } from "./correction
 import type { TranscriptEntry } from "./claude-code/transcript.js";
 import type { Config, RepoContext } from "./config.js";
 import type { Health } from "./health.js";
-import { budgetLine, detailsOf, instructionFiles, instructionTokens, itemsForFile, renderEditNotice, renderImportNudge, staleForFile, type SessionCache } from "./context.js";
+import { budgetLine, detailsOf, instructionFiles, instructionTokens, itemsForFile, PRECEDENCE_LINE, renderEditNotice, renderImportNudge, staleForFile, type SessionCache } from "./context.js";
 import { ID_PREFIX_CHARS } from "./items.js";
 import { directDependencies } from "./lockfile.js";
 import type { Spool, SpooledTurn } from "./spool.js";
@@ -462,6 +462,8 @@ export function renderInject(repo: RepoContext, recall: RecallWithPrinciples, pr
       if (stats) stats.tokens += Math.ceil(body.join("\n").length / 4);
     }
   }
+  // The one sentence that settles an item against the checkout, right above the items it governs.
+  lines.push("", PRECEDENCE_LINE);
   if (presence.length > 0) {
     lines.push("", "## Teammates active now");
     for (const p of presence) lines.push(`- ${p.user} (${p.agent}, ${age(now - p.updated_at)})${p.paths.length ? `: ${p.paths.join(", ")}` : ""}`);
@@ -476,7 +478,7 @@ export function renderInject(repo: RepoContext, recall: RecallWithPrinciples, pr
   let used = 0;
   // Conventions the harness already read from the committed block are not repeated.
   let inFile = 0;
-  for (const i of current) {
+  for (const i of [...current].sort((a, b) => injectWeight(b) - injectWeight(a))) {
     if (verdicts.get(i.id) === "stale" || changed.has(i.id)) continue;
     if (i.kind === "convention" && committed?.ids.has(i.id)) {
       inFile += 1;
@@ -516,6 +518,13 @@ export function renderInject(repo: RepoContext, recall: RecallWithPrinciples, pr
     for (const i of stale.slice(0, STALE_LIST_MAX)) lines.push(`- ${i.id.slice(0, ID_PREFIX_CHARS)} [${i.kind}] ${i.title}${notes[i.id] ? `: ${notes[i.id]}` : ""}`);
   }
   return lines.join("\n");
+}
+
+// Rules first, then what bites, then what was decided, then where the work stands. The first lines
+// of a block carry the most weight with the model, and the budget drops from the end.
+const INJECT_KIND_WEIGHT: Record<string, number> = { convention: 6, gotcha: 5, decision: 4, status: 3, fact: 2, todo: 1 };
+function injectWeight(i: Item): number {
+  return (INJECT_KIND_WEIGHT[i.kind] ?? 0) + (i.check?.block ? 1 : 0);
 }
 
 // A local verdict wins; without one (or when the checkout could not judge) the platform's state stands.
