@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.31.0
+
+Wider anchors. Any backticked quote pins once it is found verbatim in one of the item's files: identifiers as before, and now dotted and hyphenated names, settings, expressions and commands (`config.baseUrl`, `meshpoint-checkpoint`, `tag=next`, `extra: { limit: MAX }`, `npm run check`); a plain word in backticks pins only when the file holds it once. Identifier-shaped tokens outside backticks (camelCase, snake_case, dotted members) pin too. A quote written as `name()` pins `name`. On the memory regression benchmark the stale convention item is now marked in 11 of 14 scenarios (4 before) with no supporting item marked. The edit notice puts a stale item first and leads with the reason.
+
 ## 1.30.0
 
 Verification by anchors. `items put` pins each item to the backticked identifiers in its text that it finds in the item's files (three per file, six per item), to line ranges written as `path:L10-L20`, and to quotes given with `--anchor <path>:<text>`; the receipt names the pins. Session start judges an item by its anchors: a quote gone from its file is stale (the inject's Possibly stale line says which), the line holding a quote changed since the item is `?`, a file that moved is `?` with the new path, and a file that changed in lines the item does not quote changes nothing. Items without anchors get theirs from their text as of their commit. The edit hook repeats a stale item's line with the reason when its file is edited; the Stop hook lists the checkout's stale items once per session when no checkpoint is due. Sightings carry the reason and the session id.

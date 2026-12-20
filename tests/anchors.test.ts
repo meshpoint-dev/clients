@@ -2,9 +2,34 @@ import { describe, expect, it } from "vitest";
 import { anchorCandidates, deriveAnchors, lineRanges, parseAnchorFlag } from "../src/anchors.js";
 
 describe("anchors", () => {
-  it("takes identifier-shaped quotes and leaves words, commands, paths, versions and flags", () => {
-    expect(anchorCandidates("Use `matchesGlob` from `@meshpoint/sdk`; `DEFAULT_FLUSH_MAX_TURNS` is 200 (`npm test`, `redact`, `src/x.ts`, `v1.2.3`, `--block`, `https://x.dev/a.b`, `ab_c`, `ab_`, `config.toml`).")).toEqual(["matchesGlob", "@meshpoint/sdk", "DEFAULT_FLUSH_MAX_TURNS", "ab_c"]);
+  const texts = (cs: ReturnType<typeof anchorCandidates>) => cs.map((c) => (c.once ? `${c.text}?` : c.text));
+
+  it("takes backticked quotes of any shape, plain words only once-in-file, and leaves paths, versions, URLs and flags", () => {
+    expect(texts(anchorCandidates("Use `matchesGlob` from `@meshpoint/sdk`; `DEFAULT_FLUSH_MAX_TURNS` is 200 (`npm test`, `redact`, `src/x.ts`, `v1.2.3`, `--block`, `https://x.dev/a.b`, `ab_c`, `ab_`, `config.toml`)."))).toEqual(["matchesGlob", "@meshpoint/sdk", "DEFAULT_FLUSH_MAX_TURNS", "npm test", "redact?", "ab_c"]);
     expect(anchorCandidates("no quotes here")).toEqual([]);
+  });
+
+  it("keeps expressions, hyphenated names and settings verbatim and trims a call's parentheses", () => {
+    expect(texts(anchorCandidates("`upgradeItems()` runs after `purge(` sets `extra: { additionalContextLimit: CONTEXT_LIMIT }`; the skill is `meshpoint-checkpoint` and `.npmrc` has `tag=next`; events are `{ event }`, `RULES` is a template."))).toEqual([
+      "upgradeItems",
+      "purge?",
+      "extra: { additionalContextLimit: CONTEXT_LIMIT }",
+      "meshpoint-checkpoint",
+      "tag=next",
+      "{ event }",
+      "RULES",
+      "additionalContextLimit",
+      "CONTEXT_LIMIT",
+    ]);
+  });
+
+  it("takes identifier-shaped bare tokens and leaves prose, paths, globals and tool names", () => {
+    expect(texts(anchorCandidates("src/agents-md.ts applyBlock(existing, block) finds BLOCK_START and BLOCK_END; publishConfig.tag in package.json pins it. GitHub reads README.md; JSON.parse(x) and console.log stay. See github.com--acme--api:src/a.ts, Node.js and TypeScript."))).toEqual([
+      "applyBlock",
+      "BLOCK_START",
+      "BLOCK_END",
+      "publishConfig.tag",
+    ]);
   });
 
   it("reads line ranges for files that exist", () => {
@@ -39,6 +64,12 @@ describe("anchors", () => {
       { path: "src/a.ts", text: "A_ONE", lines: [2, 2] },
     ]);
     expect(deriveAnchors("plain words", ["src/a.ts"], read)).toEqual([]);
+    // A plain backticked word pins only when the file holds it once; a bare identifier pins where it is.
+    expect(deriveAnchors("`export` and `glob` matter; withAuth too", ["src/a.ts", "src/b.ts"], read)).toEqual([
+      { path: "src/a.ts", text: "glob", lines: [1, 1] },
+      { path: "src/b.ts", text: "export", lines: [1, 1] },
+      { path: "src/b.ts", text: "withAuth", lines: [1, 1] },
+    ]);
   });
 });
 

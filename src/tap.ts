@@ -214,9 +214,10 @@ export class Tap {
     // other projects that name this file, and writes held for review, only ever come from the origin.
     const fetched = ctx?.items ?? [];
     const own = cached ? itemsForFile(cached.items, cached.verdicts, rel) : fetched.filter((i) => !i.from_project && !i.pending);
-    // Items this checkout found stale that name the file come last, with the reason.
+    // Items this checkout found stale that name the file come first, with the reason: the edit is
+    // the moment to fix them.
     const stale = cached ? staleForFile(cached.items, cached.verdicts, rel) : [];
-    const items = [...own, ...fetched.filter((i) => i.from_project || i.pending), ...stale];
+    const items = [...stale, ...own, ...fetched.filter((i) => i.from_project || i.pending)];
     return { out: renderEditNotice(rel, items, ctx?.presence ?? [], this.now(), warnings, cached ? detailsOf(cached) : new Map()), reached: ctx !== null, items: items.length };
   }
 

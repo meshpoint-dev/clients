@@ -101,11 +101,11 @@ describe("stale items at the edit", async () => {
       ["ok", { verdict: "suspect" as const, note: "the line holding `x` in src/a.ts changed since" }],
       ["s2", { verdict: "stale" as const }],
     ]);
-    expect(verdictSuffix("s1", details)).toBe(" (possibly stale: quoted `oldName` no longer in src/a.ts; verify, then retract s1 or write the corrected item with --supersedes s1)");
+    expect(verdictSuffix("s1", details)).toBe("");
     expect(verdictSuffix("ok", details)).toBe(" (? the line holding `x` in src/a.ts changed since)");
     expect(verdictSuffix("s2", details)).toBe("");
-    expect(renderEditNotice("src/a.ts", [items[2]!, items[0]!], [], 10, [], details)).toBe(
-      "Meshpoint, src/a.ts:\n- [gotcha] Fine: b (? the line holding `x` in src/a.ts changed since)\n- [fact] Old quote: b (possibly stale: quoted `oldName` no longer in src/a.ts; verify, then retract s1 or write the corrected item with --supersedes s1)",
+    expect(renderEditNotice("src/a.ts", [items[0]!, items[2]!, items[1]!], [], 10, [], details)).toBe(
+      "Meshpoint, src/a.ts:\n- Possibly stale, quoted `oldName` no longer in src/a.ts: [fact] Old quote: b Verify, then retract s1 or write the corrected item with --supersedes s1.\n- [gotcha] Fine: b (? the line holding `x` in src/a.ts changed since)\n- [todo] Old todo: b",
     );
   });
 });

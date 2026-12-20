@@ -126,15 +126,19 @@ export function renderEditNotice(filePath: string, items: readonly Item[], prese
   if (items.length === 0 && presence.length === 0 && warnings.length === 0) return "";
   const lines = [`Meshpoint, ${filePath}:`, ...warnings];
   for (const p of presence) lines.push(`- ${p.user}'s ${p.agent} edited this file ${age(now - p.updated_at)} on ${p.branch}.`);
-  for (const i of items) lines.push(`- [${i.kind}] ${i.title}: ${i.body}${i.from_project ? ` (from ${projectLabel(i.from_project)})` : ""}${i.pending ? " (held for review; not yet the team's)" : ""}${verdictSuffix(i.id, details)}`);
+  for (const i of items) {
+    const tags = `${i.from_project ? ` (from ${projectLabel(i.from_project)})` : ""}${i.pending ? " (held for review; not yet the team's)" : ""}`;
+    const d = details.get(i.id);
+    // A stale item leads with the reason: the agent reads why before what.
+    if (d?.verdict === "stale" && d.note) lines.push(`- Possibly stale, ${d.note}: [${i.kind}] ${i.title}: ${i.body}${tags} Verify, then retract ${i.id.slice(0, 8)} or write the corrected item with --supersedes ${i.id.slice(0, 8)}.`);
+    else lines.push(`- [${i.kind}] ${i.title}: ${i.body}${tags}${verdictSuffix(i.id, details)}`);
+  }
   return lines.join("\n");
 }
 
 export function verdictSuffix(id: string, details: ReadonlyMap<string, Detail>): string {
   const d = details.get(id);
-  if (!d?.note) return "";
-  if (d.verdict === "stale") return ` (possibly stale: ${d.note}; verify, then retract ${id.slice(0, 8)} or write the corrected item with --supersedes ${id.slice(0, 8)})`;
-  return d.verdict === "suspect" ? ` (? ${d.note})` : "";
+  return d?.verdict === "suspect" && d.note ? ` (? ${d.note})` : "";
 }
 
 // `github.com--acme--api` reads as `acme/api`.
