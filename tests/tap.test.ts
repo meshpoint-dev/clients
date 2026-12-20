@@ -1,3 +1,4 @@
+import type { Detail, Verdict } from "../src/verify.js";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -141,7 +142,8 @@ describe("claude code tap", () => {
       return Response.json({ applied: 3 }, { status: 202 });
     });
     const local: LocalChecks = {
-      verify: (seen) => new Map(seen.map((i) => [i.id, i.id.startsWith("d1") ? "verified" : i.id.startsWith("g1") ? "suspect" : i.id.startsWith("f1") ? "stale" : "skipped"])),
+      // g1 quotes a line that changed: it leaves the list for Possibly stale, with the line as it reads now.
+      verify: (seen) => new Map<string, Verdict | Detail>(seen.map((i) => [i.id, i.id.startsWith("d1") ? "verified" : i.id.startsWith("g1") ? { verdict: "suspect", note: "the line holding `lock` in src/lock.ts changed since", line: "const lock = 2;" } : i.id.startsWith("f1") ? "stale" : "skipped"])),
       instructionFiles: () => ["CLAUDE.md"],
       instructionTokens: () => [{ file: "CLAUDE.md", tokens: 4200 }],
     };
@@ -150,12 +152,12 @@ describe("claude code tap", () => {
     const out = JSON.parse(await runClaudeCodeTap(payload("SessionStart"), d));
     const text: string = out.hookSpecificOutput.additionalContext;
     expect(calls.find((c) => c.url.includes("/v1/recall"))?.url).toContain("budget=100000");
-    expect(text).toContain("## Team knowledge (4; first column is the item id, ? means the code it quotes moved or changed since)");
-    expect(text.split("\n")[1]).toMatch(/^Budget: 4 items, ~\d+ tokens; CLAUDE\.md ~4,200 tokens\.$/);
+    expect(text).toContain("## Team knowledge (3; first column is the item id, ? means a file it names moved or lines it names changed since)");
+    expect(text.split("\n")[1]).toMatch(/^Budget: 3 items, ~\d+ tokens; CLAUDE\.md ~4,200 tokens\.$/);
     expect(text).toContain("- d1aaaaaa [decision] Use KV: edge speed");
-    expect(text).toContain("- g1aaaaaa? [gotcha] Lock order: a before b");
+    expect(text).not.toContain("g1aaaaaa? [gotcha]");
     expect(text).toContain("- s1aaaaaa? [fact] Server says suspect: x");
-    expect(text).toContain("## Possibly stale (what each quotes is gone from this checkout; verify, then retract or rewrite)\n- f1aaaaaa [fact] Node 22");
+    expect(text).toContain("## Possibly stale (what each quotes is gone from this checkout, or the line holding it changed; verify, then confirm, retract or rewrite)\n- f1aaaaaa [fact] Node 22\n- g1aaaaaa [gotcha] Lock order: the line holding `lock` in src/lock.ts changed since");
     expect(text).not.toContain("Node 22: ci pins it");
     expect(text).not.toContain("Old todo");
     expect(text).not.toContain("Replaced");
@@ -164,14 +166,14 @@ describe("claude code tap", () => {
     const verify = calls.find((c) => c.url.endsWith("/v1/items/verify"));
     expect(verify?.body.sightings).toEqual([
       { id: "d1aaaaaa", result: "verified" },
-      { id: "g1aaaaaa", result: "suspect" },
+      { id: "g1aaaaaa", result: "suspect", note: "the line holding `lock` in src/lock.ts changed since" },
       { id: "f1aaaaaa", result: "stale" },
     ]);
     expect(verify?.body.session).toBe("s1");
-    expect(cache.loadRecall("s1")).toMatchObject({ project: "github.com--acme--web", branch: "master", verdicts: { d1aaaaaa: "verified", f1aaaaaa: "stale" }, notes: {} });
+    expect(cache.loadRecall("s1")).toMatchObject({ project: "github.com--acme--web", branch: "master", verdicts: { d1aaaaaa: "verified", f1aaaaaa: "stale" }, notes: { g1aaaaaa: "the line holding `lock` in src/lock.ts changed since" }, lines: { g1aaaaaa: "const lock = 2;" } });
     expect(cache.loadRecall("s1")?.items).toHaveLength(7);
 
-    // The edit hook: cached items for the file (not the stale one), presence from the origin, once per file.
+    // The edit hook: the changed-line item first with the line as it reads now, then cached items for the file, presence from the origin, once per file.
     fetchImpl.mockImplementation(async (input: string | URL | Request) => {
       const url = String(input);
       calls.push({ method: "GET", url, body: undefined });
@@ -182,7 +184,7 @@ describe("claude code tap", () => {
     const edit = JSON.parse(await runClaudeCodeTap(payload("PreToolUse", { tool_name: "Edit", tool_input: { file_path: "/repo/src/lock.ts" } }), d));
     expect(edit.hookSpecificOutput).toEqual({
       hookEventName: "PreToolUse",
-      additionalContext: "Meshpoint, src/lock.ts:\n- alice's codex edited this file 1m ago on feature/x.\n- [gotcha] Lock order: a before b\n- [convention] Lock files are owned by api: Change src/lock.ts in api first. (from acme/api)",
+      additionalContext: "Meshpoint, src/lock.ts:\n- alice's codex edited this file 1m ago on feature/x.\n- Possibly stale, the line holding `lock` in src/lock.ts changed since, now `const lock = 2;`: [gotcha] Lock order: a before b Verify, then confirm g1aaaaaa if it still holds, else retract g1aaaaaa or write the corrected item with --supersedes g1aaaaaa.\n- [convention] Lock files are owned by api: Change src/lock.ts in api first. (from acme/api)",
     });
     expect(calls.at(-1)?.url).toContain("/v1/context?project=github.com--acme--web&branch=master&path=src%2Flock.ts");
     expect(await runClaudeCodeTap(payload("PreToolUse", { tool_name: "Edit", tool_input: { file_path: "/repo/src/lock.ts" } }), d)).toBe("{}");
@@ -262,7 +264,7 @@ describe("claude code tap", () => {
     const stale = { id: "x1aaaaaa", kind: "fact", title: "Old helper", body: "x", branch: "master", created_at: 1, confirmations: 0, retracted: 0, provenance: "", refs: ["src/a.ts"], paths: [], commit_sha: "", state: "ok", verified_at: 0, stale_count: 0, key: "", superseded_by: "", confirmed_at: 0 } as const;
     cache.saveRecall("s1", { project: "github.com--acme--web", branch: "master", items: [stale as never], verdicts: { x1aaaaaa: "stale" }, notes: { x1aaaaaa: "quoted `oldHelper` no longer in src/a.ts" }, at: clock });
     const out = await runClaudeCodeTap(payload("Stop"), d);
-    expect(out).toContain("Meshpoint: 1 item looks stale in this checkout: x1aaaaaa Old helper (quoted `oldHelper` no longer in src/a.ts). Retract each with `meshpoint items retract <id>` or write the corrected item with `--supersedes <id>`. Fix them, then continue.");
+    expect(out).toContain("Meshpoint: 1 item looks stale in this checkout: x1aaaaaa Old helper (quoted `oldHelper` no longer in src/a.ts). Retract each with `meshpoint items retract <id>`, write the corrected item with `--supersedes <id>`, or confirm one that still holds with `meshpoint items confirm <id>`. Fix them, then continue.");
     expect(await runClaudeCodeTap(payload("Stop"), d)).toBe("{}");
   });
 

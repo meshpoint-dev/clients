@@ -168,15 +168,20 @@ describe("items put", () => {
     const fetchImpl = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       const url = String(input);
       calls.push({ url, body: init?.body ? JSON.parse(init.body as string) : undefined });
-      if (url.includes("/v1/recall")) return Response.json({ project: "p", branch: "master", checkpoint: null, items: [{ id: "abcd1234-x" }], generated_at: 1, source: "do" });
+      if (url.includes("/v1/recall")) return Response.json({ project: "p", branch: "master", checkpoint: null, items: [{ id: "abcd1234-x", kind: "fact", title: "Flush cap", body: "`flushMax` is the cap.", refs: ["src/a.ts"] }], generated_at: 1, source: "do" });
       return Response.json({ count: 1, found: true }, { status: 202 });
     });
     const deps = { config: { baseUrl: "https://api.test", token: "tok" }, repo: { project: "p", branch: "master", root: "/repo" }, fetch: fetchImpl as unknown as typeof fetch };
     await putItems([{ kind: "fact", title: "t", body: "b" }], { ...deps, checkpoints: new Checkpoints(dir), exists: () => false, sha: () => "" });
     expect(calls[0]?.body.items[0]).not.toHaveProperty("commit_sha");
     expect(calls[0]?.body.items[0]).toMatchObject({ refs: [], paths: [] });
-    expect(await confirmItems(["abcd"], deps)).toEqual({ confirmed: ["abcd1234-x"] });
+    expect(await confirmItems(["abcd"], deps)).toEqual({ confirmed: ["abcd1234-x"], pinned: [] });
     expect(calls.at(-1)).toMatchObject({ url: "https://api.test/v1/items/confirm", body: { project: "p", id: "abcd1234-x" } });
+    expect(calls.at(-1)?.body).not.toHaveProperty("commit_sha");
+    // In a checkout with a commit, the confirm pins the item: anchors derived again from its text at HEAD, with the commit.
+    const pinned = await confirmItems(["abcd"], { ...deps, sha: () => "a".repeat(40), exists: () => true, read: () => "export const flushMax = 5;\n" });
+    expect(pinned).toEqual({ confirmed: ["abcd1234-x"], pinned: ["abcd1234-x"] });
+    expect(calls.at(-1)?.body).toEqual({ project: "p", id: "abcd1234-x", commit_sha: "a".repeat(40), anchors: [{ path: "src/a.ts", text: "flushMax", lines: [1, 1] }] });
   });
 
   it("retracts by unique id prefix against the branch's live items", async () => {

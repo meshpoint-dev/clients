@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.32.0
+
+A changed line counts. An item whose quoted line changed since it was written used to carry a `?` and nothing else; the memory regression benchmark showed agents read that as no mark. It now joins the Possibly stale list at session start (after items whose quote is gone) and leads the edit notice with the reason and the line as it reads now ("Possibly stale, the line holding `x` in src/a.ts changed since, now `const x = 3`: ..."). The way out when the item still holds is `meshpoint items confirm <id>`, which now pins the item to this checkout: the CLI derives its anchors again at HEAD and sends them with the commit, and the platform (same day) stores them and clears the mark. A file that moved, and a line range that changed on an item without quotes, keep the `?`.
+
 ## 1.31.0
 
 Wider anchors. Any backticked quote pins once it is found verbatim in one of the item's files: identifiers as before, and now dotted and hyphenated names, settings, expressions and commands (`config.baseUrl`, `meshpoint-checkpoint`, `tag=next`, `extra: { limit: MAX }`, `npm run check`); a plain word in backticks pins only when the file holds it once. Identifier-shaped tokens outside backticks (camelCase, snake_case, dotted members) pin too. A quote written as `name()` pins `name`. On the memory regression benchmark the stale convention item is now marked in 11 of 14 scenarios (4 before) with no supporting item marked. The edit notice puts a stale item first and leads with the reason.

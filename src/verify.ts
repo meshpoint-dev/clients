@@ -17,6 +17,21 @@ export interface Detail {
   verdict: Verdict;
   // Why, for the stale list and the console: which quote is gone, which file moved where.
   note?: string;
+  // The line now holding the quote, trimmed, when the item is suspect because that line changed.
+  line?: string;
+}
+
+export const CHANGED_LINE_MAX = 120;
+
+// A suspect verdict earned by a changed line is shown like a stale one: the benchmark found that
+// an agent reads a bare `?` as noise and a reason-led line as a reason to act.
+export function changedLine(d: Detail | undefined): boolean {
+  return d?.verdict === "suspect" && d.line !== undefined;
+}
+
+// Items the inject and the edit notice set apart from the rest, with the reason.
+export function flagged(d: Detail | undefined): boolean {
+  return d?.verdict === "stale" || changedLine(d);
 }
 
 export interface Git {
@@ -144,7 +159,7 @@ export function verifyDetailed(items: readonly Item[], root: string, opts: Verif
         if (at < 0) {
           detail = { verdict: "stale", note: `quoted \`${a.text}\` no longer in ${rel}` };
         } else if (!detail && content !== null && lineChanged(git, rel, lineOf(content, at), item)) {
-          detail = { verdict: "suspect", note: `the line holding \`${a.text}\` in ${rel} changed since` };
+          detail = { verdict: "suspect", note: `the line holding \`${a.text}\` in ${rel} changed since`, line: lineText(content, at) };
         }
       } else if (a.lines && !detail && rangeChanged(git, rel, a.lines, item)) {
         detail = { verdict: "suspect", note: `lines ${a.lines[0]}-${a.lines[1]} of ${rel} changed since` };
@@ -153,6 +168,12 @@ export function verifyDetailed(items: readonly Item[], root: string, opts: Verif
     out.set(item.id, detail ?? { verdict: "verified" });
   }
   return out;
+}
+
+function lineText(content: string, index: number): string {
+  const start = content.lastIndexOf("\n", index - 1) + 1;
+  const end = content.indexOf("\n", index);
+  return content.slice(start, end < 0 ? content.length : end).trim().slice(0, CHANGED_LINE_MAX);
 }
 
 function lineOf(content: string, index: number): number {

@@ -6,7 +6,7 @@ import { deriveAnchors, lineRanges, parseAnchorFlag } from "./anchors.js";
 import type { Checkpoints } from "./checkpoints.js";
 import type { Config, RepoContext } from "./config.js";
 import { directDependencies } from "./lockfile.js";
-import { extractRefs, headSha } from "./refs.js";
+import { extractRefs, headSha, isForeignRef } from "./refs.js";
 import type { Touched } from "./touched.js";
 
 export const ITEMS_MAX = 60;
@@ -143,6 +143,10 @@ interface ItemDeps {
   fetch?: typeof fetch;
   // The checkout's direct dependencies as `name@version`, for upstream items. Absent: read from the lockfile.
   packages?: readonly string[];
+  // The working tree and HEAD, for anchors on a write or a confirm; tests swap them.
+  exists?: (abs: string) => boolean;
+  read?: (abs: string) => string | null;
+  sha?: (root: string) => string;
 }
 
 // Items and the scope they were written to: the checkout's branch, the organization scope, or
@@ -168,10 +172,6 @@ export interface PutDeps extends ItemDeps {
   // Files edited on the branch since the last checkpoint ride along as the items' paths.
   touched?: Touched;
   now?: () => number;
-  exists?: (abs: string) => boolean;
-  // A file's content from the working tree, or null; anchors are looked for in it.
-  read?: (abs: string) => string | null;
-  sha?: (root: string) => string;
 }
 
 // What one write sent, for the receipt: the agent reads back what it stored, where, and with
@@ -300,9 +300,13 @@ function receiptLine(i: WrittenItem): string {
 // error, never a guess.
 async function resolveIds(prefixes: readonly string[], deps: ItemDeps, client: MeshpointClient): Promise<string[]> {
   const { items } = await client.recall({ budget: ALL_ITEMS_BUDGET, fresh: true });
+  return resolveAgainst(prefixes, items, deps.repo.branch);
+}
+
+function resolveAgainst(prefixes: readonly string[], items: readonly Item[], branch: string): string[] {
   return prefixes.map((prefix) => {
     const matches = items.filter((i) => i.id.startsWith(prefix)).map((i) => i.id);
-    if (matches.length === 0) throw new Error(`no item on ${deps.repo.branch} starts with ${prefix}`);
+    if (matches.length === 0) throw new Error(`no item on ${branch} starts with ${prefix}`);
     if (matches.length > 1) throw new Error(`${prefix} matches ${matches.length} items; give more characters`);
     return matches[0] as string;
   });
@@ -334,14 +338,28 @@ export async function branchItems(deps: ItemDeps): Promise<Item[]> {
   return items;
 }
 
-export async function confirmItems(prefixes: readonly string[], deps: ItemDeps): Promise<{ confirmed: string[] }> {
+// Each confirmed item is pinned to this checkout: its anchors are derived again from its text at
+// HEAD and sent with the commit, so later checkouts judge it from here and a changed-line mark
+// clears. Outside git, or with nothing committed, the confirm goes alone.
+export async function confirmItems(prefixes: readonly string[], deps: ItemDeps): Promise<{ confirmed: string[]; pinned: string[] }> {
   if (prefixes.length === 0) throw new Error("confirm needs at least one item id");
   const client = clientFor(deps);
+  const { items } = await client.recall({ budget: ALL_ITEMS_BUDGET, fresh: true });
+  const root = deps.repo.root;
+  const commit_sha = (deps.sha ?? headSha)(root);
+  const exists = deps.exists ?? ((abs: string) => readWorkingTree(abs) !== null);
+  const read = deps.read ?? readWorkingTree;
   const confirmed: string[] = [];
-  for (const id of await resolveIds(prefixes, deps, client)) {
-    if ((await client.confirm(id)).found) confirmed.push(id);
+  const pinned: string[] = [];
+  for (const id of resolveAgainst(prefixes, items, deps.repo.branch)) {
+    const item = items.find((i) => i.id === id);
+    const refs = (item?.refs ?? []).filter((r) => !isForeignRef(r) && exists(path.join(root, r)));
+    const pin = commit_sha && item ? { commit_sha, anchors: anchorsFor(`${item.title}\n${item.body}`, refs, [], root, exists, read, []) } : undefined;
+    if (!(await client.confirm(id, pin)).found) continue;
+    confirmed.push(id);
+    if (pin) pinned.push(id);
   }
-  return { confirmed };
+  return { confirmed, pinned };
 }
 
 // The inject shows the first ID_PREFIX_CHARS of each id, so a retract takes a prefix and resolves it

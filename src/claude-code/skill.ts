@@ -8,7 +8,7 @@ export function skillMarkdown(opts: { allowedTools: boolean }): string {
   return `---
 name: ${SKILL_NAME}
 description: Record what this session learned as Meshpoint team knowledge items. Use when a Meshpoint checkpoint is due, before ending a long session, or after a decision worth keeping.
-${opts.allowedTools ? "allowed-tools: Bash(meshpoint items put:*), Bash(meshpoint items retract:*)\n" : ""}---
+${opts.allowedTools ? "allowed-tools: Bash(meshpoint items put:*), Bash(meshpoint items retract:*), Bash(meshpoint items confirm:*)\n" : ""}---
 ${SKILL_BODY}`;
 }
 
@@ -37,7 +37,7 @@ Each item is an object \`{"kind", "title", "body"}\`. \`kind\` is one of:
 - An item that replaces an older one (a changed decision, a convention that moved, a todo now split differently) names the old id: add \`--supersedes <id>\` after the \`--item\`. The old item leaves recall and stays linked to the new one. A \`status\` item always replaces the branch's previous status on its own.
 - Retract items that this session made wrong: a finished todo, a reversed decision with nothing in its place. The first column of "Team knowledge" is the item id.
 - \`status\` and \`todo\` items leave recall on their own after 30 days without confirmation; the durable kinds stay until replaced or retracted.
-- Items under "Possibly stale" quote code that is gone from this checkout, or name a file that is gone: the line says what. Check whether each still holds; retract it or write the corrected item with \`--supersedes <id>\`. Do not leave them. An item marked \`?\` quotes a line that changed since; read it before relying on it.
+- Items under "Possibly stale" quote code that is gone from this checkout, name a file that is gone, or quote a line that changed since: the line says what. Check whether each still holds. One that does: \`meshpoint items confirm <id>\` pins it to this checkout. One that does not: retract it or write the corrected item with \`--supersedes <id>\`. Do not leave them. An item marked \`?\` names a file that moved or lines that changed; read it before relying on it.
 - Quote what the item is about in backticks, as it reads in the file: an identifier or constant (\`matchesGlob\`, \`DEFAULT_FLUSH_MAX_TURNS\`), a setting (\`tag=next\`), a short expression or command. Meshpoint pins the item to that text in the files it names and marks the item stale when the text is gone, instead of when the file merely changed. Identifier-shaped names outside backticks pin too; plain words do not. A line range reads \`src/x.ts:L10-L20\`. For a quote the body does not contain, add \`--anchor <path>:<text>\` after the \`--item\`.
 - Name files by their repo-relative path (\`src/auth/token.ts\`, not "the token file"). Meshpoint links the item to those files, checks them in later checkouts, and shows the item when someone edits them. A file in another repository checked out next to this one is named from the parent directory (\`other-repo/src/file.ts\`); the item then shows when someone edits that file there. The command warns about paths it cannot find.
 - A convention that a change can break gets a check: \`--check <glob> <pattern>\` after the \`--item\`, with the files it watches and a regular expression for the text that breaks it (\`--check '**/*.sh' '\\bgrep\\b'\` for "use rg, not grep"). The edit hook then warns whenever a change to a matching file contains that text. Only for rules a pattern can state; never for judgment calls.

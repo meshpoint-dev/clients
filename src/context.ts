@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { isExpired, type Item, type Presence } from "@meshpoint/sdk";
-import type { Detail, Verdict } from "./verify.js";
+import { changedLine, flagged, type Detail, type Verdict } from "./verify.js";
 
 // Per-session state for the edit hook: the branch's items as seen at session start (with the
 // local verdicts) and the files already noticed, so one file gets one notice per session.
@@ -15,11 +15,15 @@ export interface CachedRecall {
   verdicts: Record<string, Verdict>;
   // Why an item is stale or suspect in this checkout, by id (CLI 1.30 and later).
   notes?: Record<string, string>;
+  // The line now holding a suspect item's quote, by id, when that line changed (CLI 1.32 and later).
+  lines?: Record<string, string>;
   at: number;
 }
 
-export function detailsOf(cached: Pick<CachedRecall, "verdicts" | "notes">): Map<string, Detail> {
-  return new Map(Object.entries(cached.verdicts).map(([id, verdict]) => [id, { verdict, ...(cached.notes?.[id] ? { note: cached.notes[id] } : {}) }]));
+export function detailsOf(cached: Pick<CachedRecall, "verdicts" | "notes" | "lines">): Map<string, Detail> {
+  return new Map(
+    Object.entries(cached.verdicts).map(([id, verdict]) => [id, { verdict, ...(cached.notes?.[id] ? { note: cached.notes[id] } : {}), ...(cached.lines?.[id] !== undefined ? { line: cached.lines[id] } : {}) }]),
+  );
 }
 
 function safe(name: string): string {
@@ -96,20 +100,22 @@ export class SessionCache {
 // locally stale, ranked the way recall ranks them (kind weight, then recency, then confirmations).
 const KIND_WEIGHT: Record<string, number> = { decision: 5, gotcha: 4, convention: 3, fact: 2, status: 2, todo: 1 };
 
-// Items that name the file and look stale in this checkout: the edit is the moment to fix them.
+// Items that name the file and look stale in this checkout, or sit on a line that changed: the
+// edit is the moment to fix or confirm them. A quote that is gone outranks a line that changed.
 export const STALE_EDIT_ITEMS_MAX = 2;
 
-export function staleForFile(items: readonly Item[], verdicts: Readonly<Record<string, Verdict>>, filePath: string, now = Date.now()): Item[] {
+export function staleForFile(items: readonly Item[], details: ReadonlyMap<string, Detail>, filePath: string, now = Date.now()): Item[] {
+  const rank = (i: Item) => (details.get(i.id)?.verdict === "stale" ? 0 : 1);
   return items
-    .filter((i) => !i.retracted && i.state !== "dropped" && i.state !== "superseded" && !isExpired(i, now) && verdicts[i.id] === "stale")
+    .filter((i) => !i.retracted && i.state !== "dropped" && i.state !== "superseded" && !isExpired(i, now) && flagged(details.get(i.id)))
     .filter((i) => i.refs.includes(filePath) || i.paths.includes(filePath))
-    .sort((a, b) => b.created_at - a.created_at)
+    .sort((a, b) => rank(a) - rank(b) || b.created_at - a.created_at)
     .slice(0, STALE_EDIT_ITEMS_MAX);
 }
 
-export function itemsForFile(items: readonly Item[], verdicts: Readonly<Record<string, Verdict>>, filePath: string, now = Date.now()): Item[] {
+export function itemsForFile(items: readonly Item[], details: ReadonlyMap<string, Detail>, filePath: string, now = Date.now()): Item[] {
   return items
-    .filter((i) => !i.retracted && i.state !== "dropped" && i.state !== "superseded" && !isExpired(i, now) && EDIT_KINDS.has(i.kind) && verdicts[i.id] !== "stale")
+    .filter((i) => !i.retracted && i.state !== "dropped" && i.state !== "superseded" && !isExpired(i, now) && EDIT_KINDS.has(i.kind) && !flagged(details.get(i.id)))
     .filter((i) => i.refs.includes(filePath) || i.paths.includes(filePath))
     .sort((a, b) => (KIND_WEIGHT[b.kind] ?? 0) - (KIND_WEIGHT[a.kind] ?? 0) || b.created_at - a.created_at || b.confirmations - a.confirmations)
     .slice(0, EDIT_ITEMS_MAX);
@@ -129,16 +135,21 @@ export function renderEditNotice(filePath: string, items: readonly Item[], prese
   for (const i of items) {
     const tags = `${i.from_project ? ` (from ${projectLabel(i.from_project)})` : ""}${i.pending ? " (held for review; not yet the team's)" : ""}`;
     const d = details.get(i.id);
-    // A stale item leads with the reason: the agent reads why before what.
-    if (d?.verdict === "stale" && d.note) lines.push(`- Possibly stale, ${d.note}: [${i.kind}] ${i.title}: ${i.body}${tags} Verify, then retract ${i.id.slice(0, 8)} or write the corrected item with --supersedes ${i.id.slice(0, 8)}.`);
-    else lines.push(`- [${i.kind}] ${i.title}: ${i.body}${tags}${verdictSuffix(i.id, details)}`);
+    const id = i.id.slice(0, 8);
+    // A stale item leads with the reason: the agent reads why before what. A changed line is
+    // quoted as it reads now, and a confirm is the way out when the item still holds.
+    if (d && flagged(d) && d.note) {
+      const now = d.line !== undefined ? `, now \`${d.line}\`` : "";
+      const ask = changedLine(d) ? `Verify, then confirm ${id} if it still holds, else retract ${id} or write the corrected item with --supersedes ${id}.` : `Verify, then retract ${id} or write the corrected item with --supersedes ${id}.`;
+      lines.push(`- Possibly stale, ${d.note}${now}: [${i.kind}] ${i.title}: ${i.body}${tags} ${ask}`);
+    } else lines.push(`- [${i.kind}] ${i.title}: ${i.body}${tags}${verdictSuffix(i.id, details)}`);
   }
   return lines.join("\n");
 }
 
 export function verdictSuffix(id: string, details: ReadonlyMap<string, Detail>): string {
   const d = details.get(id);
-  return d?.verdict === "suspect" && d.note ? ` (? ${d.note})` : "";
+  return d?.verdict === "suspect" && d.note && !changedLine(d) ? ` (? ${d.note})` : "";
 }
 
 // `github.com--acme--api` reads as `acme/api`.

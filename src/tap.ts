@@ -123,12 +123,14 @@ export class Tap {
       const details = toDetails(this.deps.local ? this.deps.local.verify(recall.items) : new Map<string, Verdict>());
       const verdicts = new Map([...details].map(([id, d]) => [id, d.verdict]));
       const notes = Object.fromEntries([...details].flatMap(([id, d]) => (d.note ? [[id, d.note]] : [])));
+      const lines = Object.fromEntries([...details].flatMap(([id, d]) => (d.line !== undefined ? [[id, d.line]] : [])));
       this.deps.cache?.saveRecall(this.deps.session, {
         project: this.repo.project,
         branch: this.repo.branch,
         items: recall.items,
         verdicts: Object.fromEntries(verdicts),
         notes,
+        lines,
         at: this.now(),
       });
       const report = sightings(details);
@@ -138,7 +140,7 @@ export class Tap {
         new Promise<Presence[]>((r) => setTimeout(() => r([]), this.deps.presenceWaitMs ?? DEFAULT_PRESENCE_WAIT_MS)),
       ]);
       const injected: InjectStats = { items: 0, tokens: 0 };
-      let text = renderInject(this.repo, recall, teammates, this.now(), verdicts, this.deps.local?.committedConventions?.() ?? null, injected, this.deps.local?.committedPrinciples?.() ?? null, notes);
+      let text = renderInject(this.repo, recall, teammates, this.now(), verdicts, this.deps.local?.committedConventions?.() ?? null, injected, this.deps.local?.committedPrinciples?.() ?? null, notes, new Set(Object.keys(lines)));
       if (injected.items > 0) {
         this.deps.health?.record(this.repo.project, "inject", true, 0, this.now(), injected.tokens);
         // Second line of the block: what this inject costs beside the instruction files the harness reads anyway.
@@ -213,12 +215,13 @@ export class Tap {
     // The project's own items come from the session-start cache when there is one; items of
     // other projects that name this file, and writes held for review, only ever come from the origin.
     const fetched = ctx?.items ?? [];
-    const own = cached ? itemsForFile(cached.items, cached.verdicts, rel) : fetched.filter((i) => !i.from_project && !i.pending);
-    // Items this checkout found stale that name the file come first, with the reason: the edit is
-    // the moment to fix them.
-    const stale = cached ? staleForFile(cached.items, cached.verdicts, rel) : [];
+    const details = cached ? detailsOf(cached) : new Map<string, Detail>();
+    const own = cached ? itemsForFile(cached.items, details, rel) : fetched.filter((i) => !i.from_project && !i.pending);
+    // Items this checkout found stale, or whose quoted line changed, that name the file come first,
+    // with the reason: the edit is the moment to fix or confirm them.
+    const stale = cached ? staleForFile(cached.items, details, rel) : [];
     const items = [...stale, ...own, ...fetched.filter((i) => i.from_project || i.pending)];
-    return { out: renderEditNotice(rel, items, ctx?.presence ?? [], this.now(), warnings, cached ? detailsOf(cached) : new Map()), reached: ctx !== null, items: items.length };
+    return { out: renderEditNotice(rel, items, ctx?.presence ?? [], this.now(), warnings, details), reached: ctx !== null, items: items.length };
   }
 
   async user(prompt: string): Promise<void> {
@@ -257,10 +260,10 @@ export class Tap {
   private staleLine(): string {
     const cached = this.deps.cache?.loadRecall(this.deps.session);
     if (!cached) return "";
-    const stale = cached.items.filter((i) => !i.retracted && cached.verdicts[i.id] === "stale");
+    const stale = cached.items.filter((i) => !i.retracted && (cached.verdicts[i.id] === "stale" || cached.lines?.[i.id] !== undefined));
     if (stale.length === 0) return "";
     const shown = stale.slice(0, STALE_NUDGE_MAX).map((i) => `${i.id.slice(0, ID_PREFIX_CHARS)} ${i.title}${cached.notes?.[i.id] ? ` (${cached.notes[i.id]})` : ""}`);
-    return `${stale.length} item${stale.length === 1 ? " looks" : "s look"} stale in this checkout: ${shown.join("; ")}${stale.length > STALE_NUDGE_MAX ? "; and more" : ""}. Retract each with \`meshpoint items retract <id>\` or write the corrected item with \`--supersedes <id>\`.`;
+    return `${stale.length} item${stale.length === 1 ? " looks" : "s look"} stale in this checkout: ${shown.join("; ")}${stale.length > STALE_NUDGE_MAX ? "; and more" : ""}. Retract each with \`meshpoint items retract <id>\`, write the corrected item with \`--supersedes <id>\`, or confirm one that still holds with \`meshpoint items confirm <id>\`.`;
   }
 
   // The prompt the latest reply answered counts once as a `correction` run when it reads as one,
@@ -443,7 +446,9 @@ export function principlesLines(markdown: string): string[] {
     .split("\n");
 }
 
-export function renderInject(repo: RepoContext, recall: RecallWithPrinciples, presence: Presence[], now: number, verdicts: ReadonlyMap<string, Verdict> = new Map(), committed: CommittedConventions | null = null, stats?: InjectStats, principlesFile: string | null = null, notes: Readonly<Record<string, string>> = {}): string {
+// `changed` holds the suspect items whose quoted line changed: they join the stale list, after the
+// items whose quote is gone, since a bare `?` goes unread.
+export function renderInject(repo: RepoContext, recall: RecallWithPrinciples, presence: Presence[], now: number, verdicts: ReadonlyMap<string, Verdict> = new Map(), committed: CommittedConventions | null = null, stats?: InjectStats, principlesFile: string | null = null, notes: Readonly<Record<string, string>> = {}, changed: ReadonlySet<string> = new Set()): string {
   const principles = recall.principles ?? null;
   if (recall.items.length === 0 && !recall.checkpoint && presence.length === 0 && !principles) return "";
   const lines: string[] = [`# Meshpoint: ${repo.project} @ ${repo.branch}`];
@@ -466,13 +471,13 @@ export function renderInject(repo: RepoContext, recall: RecallWithPrinciples, pr
   }
   // A blob served from the edge may predate an item's expiry or replacement; apply both rules here too.
   const current = recall.items.filter((i) => !i.retracted && i.state !== "dropped" && i.state !== "superseded" && !isExpired(i, now));
-  const stale = current.filter((i) => verdicts.get(i.id) === "stale");
+  const stale = [...current.filter((i) => verdicts.get(i.id) === "stale"), ...current.filter((i) => changed.has(i.id) && verdicts.get(i.id) !== "stale")];
   const live: Item[] = [];
   let used = 0;
   // Conventions the harness already read from the committed block are not repeated.
   let inFile = 0;
   for (const i of current) {
-    if (verdicts.get(i.id) === "stale") continue;
+    if (verdicts.get(i.id) === "stale" || changed.has(i.id)) continue;
     if (i.kind === "convention" && committed?.ids.has(i.id)) {
       inFile += 1;
       continue;
@@ -501,13 +506,13 @@ export function renderInject(repo: RepoContext, recall: RecallWithPrinciples, pr
   }
   if (own.length > 0 || inFile > 0) {
     const marked = own.some((i) => isSuspect(i, verdicts));
-    const legend = own.length > 0 ? [`first column is the item id${marked ? ", ? means the code it quotes moved or changed since" : ""}`] : [];
+    const legend = own.length > 0 ? [`first column is the item id${marked ? ", ? means a file it names moved or lines it names changed since" : ""}`] : [];
     if (inFile > 0) legend.push(`${inFile} convention${inFile === 1 ? " is" : "s are"} in ${committed!.file}`);
     lines.push("", `## Team knowledge (${own.length > 0 ? `${own.length}; ` : ""}${legend.join("; ")})`);
     for (const i of own) lines.push(`- ${i.id.slice(0, ID_PREFIX_CHARS)}${isSuspect(i, verdicts) ? "?" : ""} [${i.kind}] ${i.title}: ${i.body}`);
   }
   if (stale.length > 0) {
-    lines.push("", "## Possibly stale (what each quotes is gone from this checkout; verify, then retract or rewrite)");
+    lines.push("", "## Possibly stale (what each quotes is gone from this checkout, or the line holding it changed; verify, then confirm, retract or rewrite)");
     for (const i of stale.slice(0, STALE_LIST_MAX)) lines.push(`- ${i.id.slice(0, ID_PREFIX_CHARS)} [${i.kind}] ${i.title}${notes[i.id] ? `: ${notes[i.id]}` : ""}`);
   }
   return lines.join("\n");

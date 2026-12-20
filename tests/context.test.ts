@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Item } from "@meshpoint/sdk";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { Detail } from "../src/verify.js";
 import { budgetLine, instructionFiles, instructionTokens, itemsForFile, renderEditNotice, renderImportNudge, SessionCache } from "../src/context.js";
 
 let dir: string;
@@ -29,8 +30,8 @@ describe("edit context", () => {
       item("superseded", { kind: "decision", refs: ["src/a.ts"], state: "superseded", superseded_by: "d" }),
       item("other", { kind: "gotcha", refs: ["src/b.ts"] }),
     ];
-    expect(itemsForFile(items, { stale: "stale" }, "src/a.ts", 10).map((i) => i.id)).toEqual(["d", "g-new"]);
-    expect(itemsForFile(items, {}, "src/none.ts")).toEqual([]);
+    expect(itemsForFile(items, new Map([["stale", { verdict: "stale" }]]), "src/a.ts", 10).map((i) => i.id)).toEqual(["d", "g-new"]);
+    expect(itemsForFile(items, new Map(), "src/none.ts")).toEqual([]);
   });
 
   it("renders the notice with presence first and nothing when empty", () => {
@@ -88,11 +89,23 @@ describe("stale items at the edit", async () => {
     { ...base, id: "ok", kind: "gotcha" as const, title: "Fine", refs: ["src/a.ts"] },
     { ...base, id: "s3", kind: "fact" as const, title: "Elsewhere", refs: ["src/b.ts"] },
   ];
-  const verdicts = { s1: "stale" as const, s2: "stale" as const, s3: "stale" as const, ok: "verified" as const };
+  const verdicts = new Map<string, Detail>([
+    ["s1", { verdict: "stale" }],
+    ["s2", { verdict: "stale" }],
+    ["s3", { verdict: "stale" }],
+    ["ok", { verdict: "verified" }],
+  ]);
 
-  it("lists stale items naming the file, newest first, of any kind", () => {
+  it("lists stale items naming the file, newest first, of any kind; a gone quote outranks a changed line", () => {
     expect(staleForFile(items, verdicts, "src/a.ts", 10).map((i) => i.id)).toEqual(["s2", "s1"]);
-    expect(staleForFile(items, {}, "src/a.ts", 10)).toEqual([]);
+    expect(staleForFile(items, new Map(), "src/a.ts", 10)).toEqual([]);
+    const changed = new Map<string, Detail>([
+      ["s1", { verdict: "stale", note: "quoted `a` no longer in src/a.ts" }],
+      ["s2", { verdict: "suspect", note: "the line holding `b` in src/a.ts changed since", line: "const b = 2;" }],
+      ["ok", { verdict: "suspect", note: "src/old.ts moved to src/a.ts" }],
+    ]);
+    expect(staleForFile(items, changed, "src/a.ts", 10).map((i) => i.id)).toEqual(["s1", "s2"]);
+    expect(itemsForFile(items, changed, "src/a.ts", 10).map((i) => i.id)).toEqual(["ok"]);
   });
 
   it("says why an item is stale or suspect and how to fix it", () => {

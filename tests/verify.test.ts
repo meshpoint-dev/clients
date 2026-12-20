@@ -61,7 +61,7 @@ describe("verifyItems", () => {
     ];
     const details = verifyDetailed(items, root, { git: gitRunner(root) });
     expect(Object.fromEntries(details)).toEqual({
-      value: { verdict: "suspect", note: "the line holding `DEFAULT_FLUSH_MAX_TURNS` in src/client.ts changed since" },
+      value: { verdict: "suspect", note: "the line holding `DEFAULT_FLUSH_MAX_TURNS` in src/client.ts changed since", line: "export const DEFAULT_FLUSH_MAX_TURNS = 500;" },
       untouched: { verdict: "verified" },
       gonequote: { verdict: "stale", note: "quoted `flushLater` no longer in src/client.ts" },
       fileonly: { verdict: "verified" },
@@ -94,7 +94,7 @@ describe("verifyItems", () => {
       item("fresh", { refs: ["src/client.ts"], commit_sha: git("rev-parse", "HEAD"), body: "`DEFAULT_FLUSH_MAX_TURNS` is 500." }),
     ];
     expect(Object.fromEntries(verifyDetailed(items, root, { git: gitRunner(root) }))).toEqual({
-      legacy: { verdict: "suspect", note: "the line holding `DEFAULT_FLUSH_MAX_TURNS` in src/client.ts changed since" },
+      legacy: { verdict: "suspect", note: "the line holding `DEFAULT_FLUSH_MAX_TURNS` in src/client.ts changed since", line: "export const DEFAULT_FLUSH_MAX_TURNS = 500;" },
       nothing: { verdict: "verified" },
       fresh: { verdict: "verified" },
     });
@@ -134,7 +134,7 @@ describe("verifyItems", () => {
     expect(Object.fromEntries(verifyDetailed(items, root, { git: gitRunner(root) }))).toEqual({
       range: { verdict: "suspect", note: "lines 2-2 of src/a.ts changed since" },
       rangeout: { verdict: "verified" },
-      dirty: { verdict: "suspect", note: "the line holding `DEFAULT_FLUSH_MAX_TURNS` in src/client.ts changed since" },
+      dirty: { verdict: "suspect", note: "the line holding `DEFAULT_FLUSH_MAX_TURNS` in src/client.ts changed since", line: "export const DEFAULT_FLUSH_MAX_TURNS = 201;" },
     });
   });
 

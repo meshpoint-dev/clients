@@ -101,7 +101,7 @@ describe("mcp server", () => {
     expect(text(3)).toMatch(/^Meshpoint wrote 1 item on master of p:\n- [0-9a-f]{8} \[gotcha\] T$/);
     expect((calls.find((c) => c.url.endsWith("/v1/items") && c.method === "POST")?.body as { items: unknown[] }).items[0]).toMatchObject({ kind: "gotcha", title: "T", body: "B", key: "slot" });
     expect(JSON.parse(text(4))).toEqual({ retracted: ["d1234567-0000"] });
-    expect(JSON.parse(text(5))).toEqual({ confirmed: ["d1234567-0000"] });
+    expect(JSON.parse(text(5))).toEqual({ confirmed: ["d1234567-0000"], pinned: [] });
   });
 
   it("items_put with package writes upstream memory, with the range on every item, even outside a repository", async () => {
