@@ -33,10 +33,13 @@ export interface ManagedEvent {
 export const EDIT_TOOLS_MATCHER = "Edit|Write|MultiEdit|NotebookEdit";
 const EDIT_HOOK_TIMEOUT_S = 5;
 
-// SessionStart includes "compact": the items are what survives a context loss. PreToolUse on the
-// editing tools carries the file-level notice (items naming the file, teammates on it).
+// SessionStart includes "compact": the items are what survives a context loss. SubagentStart gives
+// every subagent the same block: a subagent starts with a fresh context and never sees the parent's
+// session-start hook output, so without it the agents that do the file work run rule-free.
+// PreToolUse on the editing tools carries the file-level notice (items naming the file, teammates on it).
 export const MANAGED_EVENTS: readonly ManagedEvent[] = [
   { event: "SessionStart", matcher: "startup|resume|clear|compact" },
+  { event: "SubagentStart" },
   { event: "UserPromptSubmit" },
   { event: "PreToolUse", matcher: EDIT_TOOLS_MATCHER, timeout: EDIT_HOOK_TIMEOUT_S },
   { event: "Stop" },

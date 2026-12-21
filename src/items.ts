@@ -11,6 +11,13 @@ import type { Touched } from "./touched.js";
 
 export const ITEMS_MAX = 60;
 export const ID_PREFIX_CHARS = 8;
+
+// The id as the inject and the CLI show it: the first ID_PREFIX_CHARS of a platform id (a UUID),
+// the whole id when it is a readable one such as `gh-review-4770675118`, which a prefix would make
+// ambiguous between two review items.
+export function shortId(id: string): string {
+  return /^[0-9a-f]{8}-/i.test(id) ? id.slice(0, ID_PREFIX_CHARS) : id;
+}
 const ALL_ITEMS_BUDGET = 100_000;
 const TITLE_MAX = 200;
 const BODY_MAX = 2000;
@@ -292,7 +299,7 @@ export function renderReceipt(out: PutOutcome, where: { project: string; branch:
     for (const i of waiting) lines.push(receiptLine(i));
     lines.push("An admin or owner applies them; until then they are not in the team's memory. Tell the user.");
   }
-  if (out.superseded > 0) lines.push(`Superseded ${out.superseded}: ${(out.superseded_ids ?? []).map((id) => id.slice(0, ID_PREFIX_CHARS)).join(", ") || "earlier items"}.`);
+  if (out.superseded > 0) lines.push(`Superseded ${out.superseded}: ${(out.superseded_ids ?? []).map(shortId).join(", ") || "earlier items"}.`);
   if (out.missing.length > 0) lines.push(`Not found in the checkout, so not linked: ${out.missing.join(", ")}.`);
   if (out.unanchored && out.unanchored.length > 0) lines.push(`Anchor text not in the file, so not pinned: ${out.unanchored.join(", ")}.`);
   return lines.join("\n");
@@ -305,7 +312,7 @@ function pins(anchors: readonly Anchor[] | undefined): string {
 }
 
 function receiptLine(i: WrittenItem): string {
-  return `- ${i.id.slice(0, ID_PREFIX_CHARS)} [${i.kind}] ${i.title}${i.refs.length > 0 ? ` (${i.refs.join(", ")}${pins(i.anchors)})` : ""}${i.check ? ` check ${i.check.glob}` : ""}`;
+  return `- ${shortId(i.id)} [${i.kind}] ${i.title}${i.refs.length > 0 ? ` (${i.refs.join(", ")}${pins(i.anchors)})` : ""}${i.check ? ` check ${i.check.glob}` : ""}`;
 }
 
 // Resolves inject-style id prefixes against the branch's live items; ambiguous or unknown is an
@@ -429,7 +436,7 @@ export function renderWhy(r: WhyResult, now = Date.now()): string {
 
 function itemLine(i: Item, now: number): string {
   const p = parseProvenance(i.provenance);
-  return `- ${i.id.slice(0, ID_PREFIX_CHARS)} [${i.kind}] ${i.title} — ${i.body} (${who(p)}, ${age(now - i.created_at)})`;
+  return `- ${shortId(i.id)} [${i.kind}] ${i.title} — ${i.body} (${who(p)}, ${age(now - i.created_at)})`;
 }
 
 // `meshpoint blame <id>`: one item with everything the platform knows about where it came from.

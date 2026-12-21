@@ -9,7 +9,7 @@ import type { TranscriptEntry } from "./claude-code/transcript.js";
 import type { Config, RepoContext } from "./config.js";
 import type { Health } from "./health.js";
 import { budgetLine, detailsOf, instructionFiles, instructionTokens, itemsForFile, PRECEDENCE_LINE, renderEditNotice, renderImportNudge, staleForFile, type SessionCache } from "./context.js";
-import { ID_PREFIX_CHARS } from "./items.js";
+import { shortId } from "./items.js";
 import { directDependencies } from "./lockfile.js";
 import type { Spool, SpooledTurn } from "./spool.js";
 import type { Touched } from "./touched.js";
@@ -262,7 +262,7 @@ export class Tap {
     if (!cached) return "";
     const stale = cached.items.filter((i) => !i.retracted && (cached.verdicts[i.id] === "stale" || cached.lines?.[i.id] !== undefined));
     if (stale.length === 0) return "";
-    const shown = stale.slice(0, STALE_NUDGE_MAX).map((i) => `${i.id.slice(0, ID_PREFIX_CHARS)} ${i.title}${cached.notes?.[i.id] ? ` (${cached.notes[i.id]})` : ""}`);
+    const shown = stale.slice(0, STALE_NUDGE_MAX).map((i) => `${shortId(i.id)} ${i.title}${cached.notes?.[i.id] ? ` (${cached.notes[i.id]})` : ""}`);
     return `${stale.length} item${stale.length === 1 ? " looks" : "s look"} stale in this checkout: ${shown.join("; ")}${stale.length > STALE_NUDGE_MAX ? "; and more" : ""}. Retract each with \`meshpoint items retract <id>\`, write the corrected item with \`--supersedes <id>\`, or confirm one that still holds with \`meshpoint items confirm <id>\`.`;
   }
 
@@ -500,22 +500,22 @@ export function renderInject(repo: RepoContext, recall: RecallWithPrinciples, pr
   const own = live.filter((i) => i.scope === undefined);
   if (orgWide.length > 0) {
     lines.push("", `## Organization-wide (${orgWide.length}; holds in every repository; first column is the item id)`);
-    for (const i of orgWide) lines.push(`- ${i.id.slice(0, ID_PREFIX_CHARS)} [${i.kind}] ${i.title}: ${i.body}`);
+    for (const i of orgWide) lines.push(`- ${shortId(i.id)} [${i.kind}] ${i.title}: ${i.body}`);
   }
   if (upstream.length > 0) {
     lines.push("", `## Upstream (${upstream.length}; about packages this checkout depends on, at the installed version; first column is the item id)`);
-    for (const i of upstream) lines.push(`- ${i.id.slice(0, ID_PREFIX_CHARS)} [${i.kind}] ${i.package ?? i.branch}: ${i.title}: ${i.body}`);
+    for (const i of upstream) lines.push(`- ${shortId(i.id)} [${i.kind}] ${i.package ?? i.branch}: ${i.title}: ${i.body}`);
   }
   if (own.length > 0 || inFile > 0) {
     const marked = own.some((i) => isSuspect(i, verdicts));
     const legend = own.length > 0 ? [`first column is the item id${marked ? ", ? means a file it names moved or lines it names changed since" : ""}`] : [];
     if (inFile > 0) legend.push(`${inFile} convention${inFile === 1 ? " is" : "s are"} in ${committed!.file}`);
     lines.push("", `## Team knowledge (${own.length > 0 ? `${own.length}; ` : ""}${legend.join("; ")})`);
-    for (const i of own) lines.push(`- ${i.id.slice(0, ID_PREFIX_CHARS)}${isSuspect(i, verdicts) ? "?" : ""} [${i.kind}] ${i.title}: ${i.body}`);
+    for (const i of own) lines.push(`- ${shortId(i.id)}${isSuspect(i, verdicts) ? "?" : ""} [${i.kind}] ${i.title}: ${i.body}`);
   }
   if (stale.length > 0) {
     lines.push("", "## Possibly stale (what each quotes is gone from this checkout, or the line holding it changed; verify, then confirm, retract or rewrite)");
-    for (const i of stale.slice(0, STALE_LIST_MAX)) lines.push(`- ${i.id.slice(0, ID_PREFIX_CHARS)} [${i.kind}] ${i.title}${notes[i.id] ? `: ${notes[i.id]}` : ""}`);
+    for (const i of stale.slice(0, STALE_LIST_MAX)) lines.push(`- ${shortId(i.id)} [${i.kind}] ${i.title}${notes[i.id] ? `: ${notes[i.id]}` : ""}`);
   }
   return lines.join("\n");
 }

@@ -113,6 +113,15 @@ describe("claude code tap", () => {
     expect(await runClaudeCodeTap(payload("SessionStart"), d3)).toBe("{}");
   });
 
+  it("gives a subagent the same block at SubagentStart, under that event name", async () => {
+    const d = deps();
+    const parent = JSON.parse(await runClaudeCodeTap(payload("SessionStart", { source: "startup" }), d)).hookSpecificOutput.additionalContext as string;
+    const out = JSON.parse(await runClaudeCodeTap(payload("SubagentStart", { agent_id: "agent-1", agent_type: "Explore" }), d));
+    expect(out.hookSpecificOutput.hookEventName).toBe("SubagentStart");
+    expect(out.hookSpecificOutput.additionalContext).toBe(parent);
+    expect(out.hookSpecificOutput.additionalContext).toContain("- d1 [decision] Use KV: edge speed");
+  });
+
   it("renders the session-start inject from recall and presence", async () => {
     const out = JSON.parse(await runClaudeCodeTap(payload("SessionStart", { source: "startup" }), deps()));
     const text: string = out.hookSpecificOutput.additionalContext;

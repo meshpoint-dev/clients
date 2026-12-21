@@ -21,6 +21,9 @@ export interface HookPayload {
   trigger?: string;
   reason?: string;
   stop_hook_active?: boolean;
+  // SubagentStart and SubagentStop.
+  agent_id?: string;
+  agent_type?: string;
   // PreToolUse and PostToolUse.
   tool_name?: string;
   tool_input?: Record<string, unknown>;
@@ -121,9 +124,12 @@ export async function runClaudeCodeTap(payload: HookPayload, deps: TapDeps): Pro
   };
 
   switch (event) {
-    case "SessionStart": {
+    // A subagent shares the session id but not the parent's context, so it gets the same block the
+    // parent got at session start: rules first, then the items, teammates and checkpoint.
+    case "SessionStart":
+    case "SubagentStart": {
       const text = await tap.start();
-      return text ? JSON.stringify({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: text } }) : "{}";
+      return text ? JSON.stringify({ hookSpecificOutput: { hookEventName: event, additionalContext: text } }) : "{}";
     }
     case "UserPromptSubmit":
       await tap.user(payload.prompt ?? "");

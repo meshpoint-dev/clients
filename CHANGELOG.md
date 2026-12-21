@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.35.0
+
+Subagents get the rules. The Claude Code adapter adds a `SubagentStart` hook: every subagent Claude Code spawns with the Agent tool receives the same block the parent received at session start, team principles and the precedence sentence first, then the items, teammates and checkpoint. A subagent starts with a fresh context and never sees the parent's session-start hook output, so until now the agents that did most of the file work ran without the team's conventions. Run `meshpoint connect claude-code` once per connected repository (or at user scope) to add the hook to the settings file; existing hooks are kept.
+
+An item id that is not a platform UUID, such as a review item's `gh-review-4770675118`, now shows whole in the session-start block, the edit notice and `items put` output instead of as an ambiguous eight-character prefix.
+
 ## 1.34.0
 
 Rules in Claude Code's own binding format, and review instructions. `meshpoint export claude` writes the branch's conventions to `.claude/rules/meshpoint.md`, which Claude Code loads at launch with the weight of CLAUDE.md, and one `.claude/rules/meshpoint-<id>.md` per gotcha or convention that names files, with `paths:` front matter: Claude Code loads it when a matching file is read, written or edited, and never otherwise. Each scoped file ends with the precedence sentence. Claude Code's auto memory, where `export claude-memory` lands, is advisory since Claude Code 2.1.348; rules bind, and a teammate without Meshpoint, a subagent or Claude Code on the web reads them like any committed file. A rerun removes the file of an item that left recall and touches nothing else in the directory. Sessions with the hook leave conventions found in `.claude/rules/meshpoint.md` out of the session-start context.

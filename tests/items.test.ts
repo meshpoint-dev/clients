@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Checkpoints } from "../src/checkpoints.js";
-import { blameItem, branchItems, confirmItems, orgContext, parseItemArgs, parseItems, putItems, renderBlame, renderReceipt, renderWhy, retractItems, upstreamContext, whyPath } from "../src/items.js";
+import { blameItem, branchItems, confirmItems, orgContext, parseItemArgs, parseItems, putItems, renderBlame, renderReceipt, renderWhy, retractItems, shortId, upstreamContext, whyPath } from "../src/items.js";
 import { Touched } from "../src/touched.js";
 
 let dir: string;
@@ -300,5 +300,13 @@ describe("why and blame", () => {
     expect(tail).toContain("Held 1 item for review\n- cccccccc [convention] Use rg check **/*.sh");
     const allHeld = renderReceipt({ count: 0, superseded: 0, held: 1, missing: [], items: [items[0]!] }, { ...where, scope: "org" });
     expect(allHeld.startsWith("Meshpoint held 1 item for review")).toBe(true);
+  });
+});
+
+describe("shortId", () => {
+  it("shortens platform ids to eight characters and keeps readable ids whole", () => {
+    expect(shortId("84744c65-9e2f-49c1-a1fc-7ed1ab033793")).toBe("84744c65");
+    expect(shortId("gh-review-4770675118")).toBe("gh-review-4770675118");
+    expect(shortId("d1")).toBe("d1");
   });
 });

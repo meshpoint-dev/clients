@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { isExpired, matchesGlob, type Item, type Presence } from "@meshpoint/sdk";
+import { shortId } from "./items.js";
 import { changedLine, flagged, type Detail, type Verdict } from "./verify.js";
 
 // Per-session state for the edit hook: the branch's items as seen at session start (with the
@@ -144,7 +145,7 @@ export function renderEditNotice(filePath: string, items: readonly Item[], prese
   for (const i of items) {
     const tags = `${i.from_project ? ` (from ${projectLabel(i.from_project)})` : ""}${i.pending ? " (held for review; not yet the team's)" : ""}`;
     const d = details.get(i.id);
-    const id = i.id.slice(0, 8);
+    const id = shortId(i.id);
     // A stale item leads with the reason: the agent reads why before what. A changed line is
     // quoted as it reads now, and a confirm is the way out when the item still holds.
     if (d && flagged(d) && d.note) {
