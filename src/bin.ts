@@ -30,8 +30,10 @@ import { blameItem, branchItems, confirmItems, type ItemScope, orgContext, parse
 import { importOffer } from "./import/offer.js";
 import { applyProposalFile, DEFAULT_SINCE_DAYS, importSessions } from "./import/run.js";
 import { AGENTS_FILE, exportConventions, exportOrgBlock, hasBlock, writeContext } from "./agents-md.js";
+import { exportClaudeRules } from "./export/claude.js";
 import { exportClaudeMemory } from "./export/claude-memory.js";
 import { exportKiroMemories } from "./export/kiro.js";
+import { exportReview, REVIEW_FILE } from "./export/review.js";
 import { exportRules, RULE_TARGETS, TARGET_DIRS, type RuleTarget } from "./export/rules.js";
 import { connectMcp } from "./mcp/connect.js";
 import { McpServer } from "./mcp/server.js";
@@ -148,18 +150,24 @@ const USAGE = `meshpoint <command>
                                            (or --file, repo-relative) for agents that read that file
                                            without a hook; the block is the only part touched, rerun to
                                            refresh. --check exits 1 when the block is out of date
-  export cursor | copilot | antigravity | kiro | junie [--check]
+  export claude | cursor | copilot | antigravity | kiro | junie [--check]
                                            write the branch's conventions and file gotchas as that
-                                           harness's own rule files (.cursor/rules/meshpoint*.mdc,
-                                           .github/instructions/, .agents/rules/, .kiro/steering/,
-                                           .junie/rules/), owned by Meshpoint, to commit
+                                           harness's own rule files (.claude/rules/meshpoint*.md,
+                                           .cursor/rules/meshpoint*.mdc, .github/instructions/,
+                                           .agents/rules/, .kiro/steering/, .junie/rules/), owned by
+                                           Meshpoint, to commit. For Claude Code every item that
+                                           names files gets its own rule file with paths: front
+                                           matter, loaded when a matching file is read or edited
+  export review [--check]                  write the conventions and file gotchas as review
+                                           instructions in a marked block in REVIEW.md, read by
+                                           Claude Code /code-review and Code Review
   export claude-memory [--check]           write the branch's durable items as notes in Claude Code's
                                            auto-memory directory for this repository (machine-local;
                                            Codex /import reads the same directory)
   export kiro-memory [--file <path>] [--check]
                                            write a Kiro memory import file (.jsonl) for /memories import
-  export all [--check]                     refresh AGENTS.md and every rule target whose directory the
-                                           repository already has
+  export all [--check]                     refresh AGENTS.md, every rule target whose directory the
+                                           repository already has, and REVIEW.md when it exists
 ${IMPORT_USAGE}  tap claude-code | codex | cursor | antigravity [<event>] | openclaw
                                            hook entry point; reads one hook payload on stdin
 `;
@@ -478,7 +486,7 @@ async function main(argv: string[]): Promise<number> {
     }
     case "export": {
       const target = rest[0];
-      if (target !== "agents" && target !== "all" && target !== "claude-memory" && target !== "kiro-memory" && !(RULE_TARGETS as readonly string[]).includes(target ?? "")) throw new Error(`export supports: agents, ${RULE_TARGETS.join(", ")}, claude-memory, kiro-memory, all`);
+      if (target !== "agents" && target !== "all" && target !== "claude" && target !== "review" && target !== "claude-memory" && target !== "kiro-memory" && !(RULE_TARGETS as readonly string[]).includes(target ?? "")) throw new Error(`export supports: agents, claude, ${RULE_TARGETS.join(", ")}, review, claude-memory, kiro-memory, all`);
       const config = await requireConfig();
       const file = flag(rest, "--file");
       const check = rest.includes("--check");
@@ -503,18 +511,29 @@ async function main(argv: string[]): Promise<number> {
           report(out.changed, check ? (out.changed ? `kiro-memory is out of date: ${what}` : `kiro-memory is up to date: ${what}`) : out.changed ? `wrote ${what}. In Kiro: /memories, import, From a file, then that path.` : `kiro-memory already up to date: ${what}`);
           return check && stale ? 1 : 0;
         }
-        const targets: RuleTarget[] = target === "all" ? RULE_TARGETS.filter((t) => existsSync(path.join(repo.root, TARGET_DIRS[t]))) : [target as RuleTarget];
+        const ruleReport = (name: string, changed: string[], removed: string[], what: string) => {
+          const touched = [...changed, ...removed.map((r) => `${r} removed`)];
+          report(touched.length > 0, `${name}: ${touched.length === 0 ? `up to date (${what})` : check ? `out of date: ${touched.join(", ")} (${what})` : `${touched.join(", ")} (${what})`}`);
+        };
+        const targets: RuleTarget[] = target === "all" ? RULE_TARGETS.filter((t) => existsSync(path.join(repo.root, TARGET_DIRS[t]))) : target === "claude" || target === "review" ? [] : [target as RuleTarget];
         if (target === "all") {
           const out = exportConventions(items, repo.root, { check });
           report(out.changed, `${out.file}: ${check ? (out.changed ? "out of date" : "up to date") : out.changed ? (out.created ? "created" : "updated") : "up to date"} (${out.count} convention${out.count === 1 ? "" : "s"})`);
         }
+        if (target === "claude" || (target === "all" && existsSync(path.join(repo.root, ".claude")))) {
+          const out = exportClaudeRules(items, repo.root, { check });
+          ruleReport("claude", out.changed, out.removed, `${out.conventions} convention${out.conventions === 1 ? "" : "s"}, ${out.scoped} rule file${out.scoped === 1 ? "" : "s"} on paths`);
+        }
+        if (target === "review" || (target === "all" && existsSync(path.join(repo.root, REVIEW_FILE)))) {
+          const out = exportReview(items, repo.root, { check });
+          const what = `${out.conventions} convention${out.conventions === 1 ? "" : "s"}, ${out.gotchas} gotcha${out.gotchas === 1 ? "" : "s"} on files`;
+          report(out.changed, `${out.file}: ${check ? (out.changed ? "out of date" : "up to date") : out.changed ? (out.created ? "created" : "updated") : "up to date"} (${what})`);
+        }
         for (const t of targets) {
           const out = exportRules(t, items, repo.root, { check, conventionsInAgentsMd: hasBlock(repo.root) });
-          const what = `${out.conventions} convention${out.conventions === 1 ? "" : "s"}, ${out.scoped} on files`;
-          const touched = [...out.changed, ...out.removed.map((r) => `${r} removed`)];
-          report(touched.length > 0, `${t}: ${touched.length === 0 ? `up to date (${what})` : check ? `out of date: ${touched.join(", ")} (${what})` : `${touched.join(", ")} (${what})`}`);
+          ruleReport(t, out.changed, out.removed, `${out.conventions} convention${out.conventions === 1 ? "" : "s"}, ${out.scoped} on files`);
         }
-        if (target === "all" && targets.length === 0) console.log(`no rule directories found (${RULE_TARGETS.map((t) => TARGET_DIRS[t]).join(", ")}); run meshpoint export <harness> to start one`);
+        if (target === "all" && targets.length === 0 && !existsSync(path.join(repo.root, ".claude"))) console.log(`no rule directories found (.claude, ${RULE_TARGETS.map((t) => TARGET_DIRS[t]).join(", ")}); run meshpoint export <harness> to start one`);
         else if (!check && target !== "all") console.log("Commit the files so every agent and teammate reads them. Rerun after new items; --check tells CI when they drift.");
         return check && stale ? 1 : 0;
       }

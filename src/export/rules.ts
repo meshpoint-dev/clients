@@ -46,19 +46,25 @@ export function localRefs(i: Item): string[] {
   return i.refs.filter((r) => !/^[^/]+:/.test(r));
 }
 
+// The files an item holds for: its refs in this repository, the glob it applies to, and the glob its
+// check watches. Exact paths and globs mix; every rule format here reads both.
+export function scopeGlobs(i: Item): string[] {
+  return [...new Set([...localRefs(i), ...(i.applies ? [i.applies] : []), ...(i.check ? [i.check.glob] : [])])];
+}
+
 export function ruleLine(i: Item): string {
-  const where = localRefs(i);
+  const where = scopeGlobs(i);
   return `- ${sentence(i.title)} ${oneLine(i.body)}${where.length > 0 ? ` (${where.join(", ")})` : ""} <!-- mp:${i.id} -->`;
 }
 
-// The items a file-scoped rule carries: gotchas on files, and conventions that name files. An
-// organization-scope item belongs to no checkout, so it never scopes to files.
+// The items a file-scoped rule carries: gotchas on files, and conventions that name files or apply
+// to a glob. An organization-scope item belongs to no checkout, so it never scopes to files.
 export function scopedItems(items: readonly Item[], now = Date.now()): Item[] {
-  return items.filter((i) => (i.kind === "gotcha" || i.kind === "convention") && i.scope === undefined && isLive(i, now) && localRefs(i).length > 0).sort(byAge);
+  return items.filter((i) => (i.kind === "gotcha" || i.kind === "convention") && i.scope === undefined && isLive(i, now) && scopeGlobs(i).length > 0).sort(byAge);
 }
 
 export function scopedGlobs(items: readonly Item[]): string[] {
-  return [...new Set(items.flatMap(localRefs))].sort();
+  return [...new Set(items.flatMap(scopeGlobs))].sort();
 }
 
 export const OWNED_NOTICE = "Kept by Meshpoint from the team's memory. Refresh with `meshpoint export`; change the items in Meshpoint, not here.";
@@ -69,7 +75,7 @@ export interface RuleFile {
   text: string;
 }
 
-function body(title: string, lines: string[], empty: string): string {
+export function body(title: string, lines: string[], empty: string): string {
   return [`# ${title}`, OWNED_NOTICE, "", ...(lines.length > 0 ? lines : [empty]), ""].join("\n");
 }
 
@@ -77,7 +83,7 @@ export const ORG_TITLE = "Across the organization";
 export const UPSTREAM_TITLE = "Dependencies";
 
 // This repository's conventions, then the organization's, then the dependencies', each under their own heading.
-function alwaysRules(items: readonly Item[], now: number): string[] {
+export function alwaysRules(items: readonly Item[], now: number): string[] {
   const conventions = liveOfKind(items, "convention", now);
   const own = conventions.filter((i) => i.scope === undefined).map(ruleLine);
   const orgWide = conventions.filter((i) => i.scope === "org").map(ruleLine);
@@ -95,9 +101,9 @@ function scopedRules(items: readonly Item[], now: number): string[] {
   return scopedItems(items, now).map(ruleLine);
 }
 
-const CONVENTIONS_TITLE = "Team conventions";
-const FILES_TITLE = "What the team knows about these files";
-const NO_CONVENTIONS = "No conventions recorded yet.";
+export const CONVENTIONS_TITLE = "Team conventions";
+export const FILES_TITLE = "What the team knows about these files";
+export const NO_CONVENTIONS = "No conventions recorded yet.";
 
 // Comma-separated glob strings, as Cursor and Antigravity read them. Refs are repository paths, so
 // none starts with `*` and YAML reads them as plain text.

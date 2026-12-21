@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.34.0
+
+Rules in Claude Code's own binding format, and review instructions. `meshpoint export claude` writes the branch's conventions to `.claude/rules/meshpoint.md`, which Claude Code loads at launch with the weight of CLAUDE.md, and one `.claude/rules/meshpoint-<id>.md` per gotcha or convention that names files, with `paths:` front matter: Claude Code loads it when a matching file is read, written or edited, and never otherwise. Each scoped file ends with the precedence sentence. Claude Code's auto memory, where `export claude-memory` lands, is advisory since Claude Code 2.1.348; rules bind, and a teammate without Meshpoint, a subagent or Claude Code on the web reads them like any committed file. A rerun removes the file of an item that left recall and touches nothing else in the directory. Sessions with the hook leave conventions found in `.claude/rules/meshpoint.md` out of the session-start context.
+
+`meshpoint export review` writes conventions and file gotchas as review instructions into a marked block in `REVIEW.md` at the repository root, the file Claude Code's `/code-review`, Code Review in Claude Ship and Kiro's reviewer read: flag a change that breaks a convention, with a convention's check spelled out as files and pattern and blocking ones marked; check the files that bite when the change touches them. The rest of the file is never touched.
+
+Every rule target now scopes an item to files through its refs, its `applies` glob and the glob of its check, not refs alone. `export all` refreshes the Claude Code rules when `.claude` exists and `REVIEW.md` when the file exists.
+
 ## 1.33.0
 
 Rules at the point of action. `--applies <glob>` after an item names the files it holds for; the edit hook shows the item before any write to a matching file, above the file's own items, with nothing to pattern-match (`--applies 'src/routes/**'` for "handlers return a Response, never throw"). Two such items per edit at most, on top of the two the file's refs select. In the study this follows, rules shown just before the write were violated 1.7% of the time against 38.1% for the same rules shown at session start.

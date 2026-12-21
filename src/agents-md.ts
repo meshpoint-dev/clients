@@ -23,12 +23,15 @@ const CLAUDE_IMPORT = /^@(?:\.\/)?AGENTS\.md\s*$/m;
 
 // Harnesses that read AGENTS.md at the repository root on their own. Claude Code reads CLAUDE.md,
 // follows an `@AGENTS.md` import line, and falls back to AGENTS.md when there is no CLAUDE.md; the
-// rest get no deduplication. Cursor and Antigravity also read the rule files `meshpoint export` writes.
+// rest get no deduplication. Cursor and Antigravity also read the rule files `meshpoint export`
+// writes; Claude Code loads `.claude/rules/meshpoint.md` at launch (its path-scoped rule files load
+// only when a matching file is read or edited, so they never count here).
 const AGENTS_MD_READERS: ReadonlySet<string> = new Set(["codex", "cursor", "antigravity", "pi", "opencode"]);
 const RULE_FILES: Readonly<Record<string, readonly string[]>> = {
   cursor: [".cursor/rules/meshpoint.mdc", ".cursor/rules/meshpoint-files.mdc"],
   antigravity: [".agents/rules/meshpoint.md", ".agents/rules/meshpoint-files.md"],
 };
+const CLAUDE_RULES_FILE = ".claude/rules/meshpoint.md";
 
 export function currentConventions(items: readonly Item[], now = Date.now()): Item[] {
   return items
@@ -145,13 +148,13 @@ export interface CommittedConventions {
 export function committedConventions(root: string, harness: string): CommittedConventions | null {
   if (harness === "claude-code") {
     const claude = read(path.join(root, "CLAUDE.md"));
-    if (!claude) {
-      const ids = blockIds(read(path.join(root, AGENTS_FILE)) ?? "");
-      return ids.size > 0 ? { file: AGENTS_FILE, ids } : null;
-    }
-    const ids = blockIds(claude);
-    if (CLAUDE_IMPORT.test(claude)) for (const id of blockIds(read(path.join(root, AGENTS_FILE)) ?? "")) ids.add(id);
-    return ids.size > 0 ? { file: "CLAUDE.md", ids } : null;
+    const ids = claude ? blockIds(claude) : blockIds(read(path.join(root, AGENTS_FILE)) ?? "");
+    let file = claude ? "CLAUDE.md" : AGENTS_FILE;
+    if (claude && CLAUDE_IMPORT.test(claude)) for (const id of blockIds(read(path.join(root, AGENTS_FILE)) ?? "")) ids.add(id);
+    const ruleIds = blockIds(read(path.join(root, CLAUDE_RULES_FILE)) ?? "");
+    if (ids.size === 0 && ruleIds.size > 0) file = CLAUDE_RULES_FILE;
+    for (const id of ruleIds) ids.add(id);
+    return ids.size > 0 ? { file, ids } : null;
   }
   if (!AGENTS_MD_READERS.has(harness)) return null;
   const ids = blockIds(read(path.join(root, AGENTS_FILE)) ?? "");
