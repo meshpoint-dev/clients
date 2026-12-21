@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { connectAntigravity } from "./antigravity/connect.js";
@@ -26,13 +27,14 @@ import { MeshpointError } from "@meshpoint/sdk";
 import { api, ApiError, canOpenBrowser, deviceLogin, freshConfig, login } from "./control.js";
 import { detectHarnesses, renderDetected } from "./detect.js";
 import { renderDoctor, runDoctor } from "./doctor.js";
-import { blameItem, branchItems, confirmItems, type ItemScope, orgContext, parseItemArgs, parseItems, putItems, renderBlame, renderReceipt, renderWhy, retractItems, upstreamContext, whyPath } from "./items.js";
+import { blameItem, branchItems, confirmItems, type ItemScope, meContext, orgContext, parseItemArgs, parseItems, putItems, renderBlame, renderReceipt, renderWhy, retractItems, upstreamContext, whyPath } from "./items.js";
 import { importOffer } from "./import/offer.js";
 import { applyProposalFile, DEFAULT_SINCE_DAYS, importSessions } from "./import/run.js";
 import { AGENTS_FILE, exportConventions, exportOrgBlock, hasBlock, writeContext } from "./agents-md.js";
 import { exportClaudeRules } from "./export/claude.js";
 import { exportClaudeMemory } from "./export/claude-memory.js";
 import { exportKiroMemories } from "./export/kiro.js";
+import { exportMe } from "./export/me.js";
 import { exportReview, REVIEW_FILE } from "./export/review.js";
 import { exportRules, RULE_TARGETS, TARGET_DIRS, type RuleTarget } from "./export/rules.js";
 import { connectMcp } from "./mcp/connect.js";
@@ -109,7 +111,7 @@ const USAGE = `meshpoint <command>
   mcp [--cwd <dir>]                        stdio MCP server for clients without a hook: tools for recall,
                                            file context and item writes; the repository is the working
                                            directory
-  items put [--org | --package <name[@range]>] [--json]
+  items put [--org | --me | --package <name[@range]>] [--json]
             --item <kind> <title> <body> [--key <slot>] [--supersedes <id>[,<id>]]
             [--check <glob> <pattern> [--block]] [--applies <glob>] [--anchor <path>:<text>] [--item ...]
   items put --file <path> | items put < items.json
@@ -127,6 +129,9 @@ const USAGE = `meshpoint <command>
                                            retract items on the current branch; an id may be a prefix
                                            --org on put and retract: the organization scope, items that
                                            reach every repository's session start (admins and owners)
+                                           --me on put: your personal memory, items about how you work
+                                           that reach your own session start in every repository and
+                                           harness and nobody else's; retract takes their ids as usual
                                            --package on put and retract: upstream memory for one npm
                                            package; a range (hono@'>=4 <5') limits the items to the
                                            versions it names; they reach every checkout whose lockfile
@@ -161,6 +166,11 @@ const USAGE = `meshpoint <command>
   export review [--check]                  write the conventions and file gotchas as review
                                            instructions in a marked block in REVIEW.md, read by
                                            Claude Code /code-review and Code Review
+  export me [--check]                      write your personal items into the harness files on this
+                                           machine that load in every repository: ~/.claude/rules/
+                                           meshpoint-me.md and a marked block in ~/.codex/AGENTS.md
+                                           (each only where the harness directory exists); for
+                                           sessions without the hook, cloud agents excepted
   export claude-memory [--check]           write the branch's durable items as notes in Claude Code's
                                            auto-memory directory for this repository (machine-local;
                                            Codex /import reads the same directory)
@@ -394,15 +404,16 @@ async function main(argv: string[]): Promise<number> {
       if (rest[0] !== "put" && rest[0] !== "retract" && rest[0] !== "confirm") throw new Error("items supports: put, retract, confirm");
       const config = await requireConfig();
       const org = rest.includes("--org");
+      const me = rest.includes("--me");
       const pkg = flag(rest, "--package");
-      if (org && pkg !== undefined) throw new Error("--org and --package exclude each other");
+      if ([org, me, pkg !== undefined].filter(Boolean).length > 1) throw new Error("--org, --me and --package exclude each other");
       if (rest.includes("--package") && pkg === undefined) throw new Error("--package needs an npm package name, optionally with a range");
-      const args = rest.filter((a, i) => a !== "--org" && a !== "--package" && rest[i - 1] !== "--package");
+      const args = rest.filter((a, i) => a !== "--org" && a !== "--me" && a !== "--package" && rest[i - 1] !== "--package");
       const checkout = repoContext(process.cwd());
-      const scope: ItemScope | undefined = org ? "org" : pkg !== undefined ? "upstream" : undefined;
+      const scope: ItemScope | undefined = org ? "org" : me ? "me" : pkg !== undefined ? "upstream" : undefined;
       if (!checkout && !scope) throw new Error("not inside a git repo with an origin remote");
       const upstream = pkg === undefined ? null : upstreamContext(pkg, checkout?.root ?? process.cwd());
-      const repo = org ? orgContext(checkout?.root ?? process.cwd()) : (upstream?.repo ?? checkout!);
+      const repo = org ? orgContext(checkout?.root ?? process.cwd()) : me ? meContext(checkout?.root ?? process.cwd()) : (upstream?.repo ?? checkout!);
       if (args[0] === "retract") {
         console.log(JSON.stringify(await withAuth(config, (c) => retractItems(args.slice(1), { config: c, repo }))));
         return 0;
@@ -486,14 +497,25 @@ async function main(argv: string[]): Promise<number> {
     }
     case "export": {
       const target = rest[0];
-      if (target !== "agents" && target !== "all" && target !== "claude" && target !== "review" && target !== "claude-memory" && target !== "kiro-memory" && !(RULE_TARGETS as readonly string[]).includes(target ?? "")) throw new Error(`export supports: agents, claude, ${RULE_TARGETS.join(", ")}, review, claude-memory, kiro-memory, all`);
+      if (target !== "agents" && target !== "all" && target !== "claude" && target !== "review" && target !== "me" && target !== "claude-memory" && target !== "kiro-memory" && !(RULE_TARGETS as readonly string[]).includes(target ?? "")) throw new Error(`export supports: agents, claude, ${RULE_TARGETS.join(", ")}, review, me, claude-memory, kiro-memory, all`);
       const config = await requireConfig();
       const file = flag(rest, "--file");
       const check = rest.includes("--check");
+      if (target === "me") {
+        // Personal items belong to no checkout: the recall of any repository, or of personal memory itself, carries them.
+        const repo = repoContext(process.cwd()) ?? meContext(process.cwd());
+        const items = await withAuth(config, (c) => branchItems({ config: c, repo }));
+        const out = exportMe(items, homedir(), { check });
+        for (const line of out.report) console.log(line);
+        if (out.skipped.length > 0) console.log(`skipped: ${out.skipped.join(", ")} (no such directory; install the harness first)`);
+        if (!check && out.changed.length > 0) console.log("These files are yours alone and stay on this machine; rerun after new personal items.");
+        return check && out.changed.length > 0 ? 1 : 0;
+      }
       if (target !== "agents") {
         const repo = repoContext(process.cwd());
         if (!repo) throw new Error("not inside a git repo with an origin remote");
-        const items = await withAuth(config, (c) => branchItems({ config: c, repo }));
+        // Personal items ride in the recall but never into a shared file.
+        const items = (await withAuth(config, (c) => branchItems({ config: c, repo }))).filter((i) => i.scope !== "me");
         let stale = false;
         const report = (changed: boolean, line: string) => {
           stale ||= changed;
@@ -549,7 +571,7 @@ async function main(argv: string[]): Promise<number> {
       const repo = repoContext(process.cwd());
       if (!repo) throw new Error("not inside a git repo with an origin remote");
       if (file !== undefined && (path.isAbsolute(file) || file.split(/[\\/]/).includes(".."))) throw new Error("--file is a path inside the repository");
-      const items = await withAuth(config, (c) => branchItems({ config: c, repo }));
+      const items = (await withAuth(config, (c) => branchItems({ config: c, repo }))).filter((i) => i.scope !== "me");
       const out = exportConventions(items, repo.root, { ...(file ? { file } : {}), check });
       const what = `${out.count} convention${out.count === 1 ? "" : "s"} on ${repo.branch}`;
       if (check) console.log(out.changed ? `${out.file} is out of date (${what}); run meshpoint export agents` : `${out.file} is up to date (${what})`);

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.37.0
+
+Personal memory. `meshpoint items put --me` writes items about how you work (your style, your tools, your machine) to your own memory: they reach your session start in every repository and harness under **Yours**, and nobody else's. `items retract` takes their ids as usual. The skill tells the agent to put a correction about how you work there. The MCP `meshpoint_items_put` tool takes `me: true`. `meshpoint export me` writes them into `~/.claude/rules/meshpoint-me.md` and a marked block in `~/.codex/AGENTS.md`, each only where the harness directory exists, for sessions without the hook. Team exports never carry personal items. Needs @meshpoint/sdk 1.23.0 and a platform with the `_me` scope (2026-12-21).
+
 ## 1.36.0
 
 Rule cost. The hooks now report, with the counts they already send, which items an edit notice showed and which check fired, by item id. The platform keeps a lifetime count per item and the project page and the Monday digest list the costliest items: what each adds to every session-start block (tokens times sessions this week) against its confirmations, the edits it was shown at and whether its check ever fired. A check that has not fired in 90 days on an item at least that old becomes a retirement proposal for an admin: applying writes the item again without the check. Needs @meshpoint/sdk 1.22.0 and a platform that reads `items` in hook stats (2026-12-21).

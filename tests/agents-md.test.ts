@@ -99,6 +99,10 @@ describe("committed conventions per harness", () => {
     const withOrg = renderInject(repo, { ...recall, items: [item("a1234567"), item("org00001", { scope: "org", kind: "gotcha", title: "Never commit .env", body: "Anywhere." })] }, [], 10, new Map(), null);
     expect(withOrg.indexOf("## Organization-wide (1; holds in every repository; first column is the item id)\n- org00001 [gotcha] Never commit .env: Anywhere.")).toBeGreaterThan(0);
     expect(withOrg.indexOf("## Team knowledge (1;")).toBeGreaterThan(withOrg.indexOf("## Organization-wide"));
+    const withMine = renderInject(repo, { ...recall, items: [item("a1234567"), item("me000001", { scope: "me", kind: "convention", title: "Terse answers", body: "No preamble." })] }, [], 10, new Map(), null);
+    expect(withMine).toContain("## Yours (1; how you work, in every repository; only you see these; first column is the item id)\n- me000001 [convention] Terse answers: No preamble.");
+    expect(withMine).toContain("## Team knowledge (1;");
+    expect(withMine.indexOf("## Yours")).toBeLessThan(withMine.indexOf("## Team knowledge"));
     const withUpstream = renderInject(repo, { ...recall, items: [item("a1234567"), item("upst0001", { scope: "upstream", kind: "gotcha", title: "param() may be undefined", body: "Guard it.", package: "hono@4.6.2", range: ">=4 <5" })] }, [], 10, new Map(), null);
     expect(withUpstream).toContain("## Upstream (1; about packages this checkout depends on, at the installed version; first column is the item id)\n- upst0001 [gotcha] hono@4.6.2: param() may be undefined: Guard it.");
     expect(withUpstream.indexOf("## Team knowledge (1;")).toBeGreaterThan(withUpstream.indexOf("## Upstream"));

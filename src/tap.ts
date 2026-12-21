@@ -496,11 +496,17 @@ export function renderInject(repo: RepoContext, recall: RecallWithPrinciples, pr
   // Items of the organization scope hold in every repository; they come first, under their own heading.
   // Upstream items hold because of a dependency in the lockfile; each names the package and version.
   const orgWide = live.filter((i) => i.scope === "org");
+  const mine = live.filter((i) => i.scope === "me");
   const upstream = live.filter((i) => i.scope === "upstream");
   const own = live.filter((i) => i.scope === undefined);
   if (orgWide.length > 0) {
     lines.push("", `## Organization-wide (${orgWide.length}; holds in every repository; first column is the item id)`);
     for (const i of orgWide) lines.push(`- ${shortId(i.id)} [${i.kind}] ${i.title}: ${i.body}`);
+  }
+  // The user's personal items: how they work, in every repository; nobody else receives them.
+  if (mine.length > 0) {
+    lines.push("", `## Yours (${mine.length}; how you work, in every repository; only you see these; first column is the item id)`);
+    for (const i of mine) lines.push(`- ${shortId(i.id)} [${i.kind}] ${i.title}: ${i.body}`);
   }
   if (upstream.length > 0) {
     lines.push("", `## Upstream (${upstream.length}; about packages this checkout depends on, at the installed version; first column is the item id)`);

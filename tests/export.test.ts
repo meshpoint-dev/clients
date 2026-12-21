@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { committedConventions } from "../src/agents-md.js";
 import { PRECEDENCE_LINE } from "../src/context.js";
 import { CLAUDE_ALWAYS_FILE, exportClaudeRules, renderClaudeRules, scopedRuleFile } from "../src/export/claude.js";
+import { exportMe, ME_CLAUDE_FILE, ME_CODEX_FILE, ME_END, ME_START, removeMeExport, renderMeRules } from "../src/export/me.js";
 import { exportReview, renderReviewBlock, REVIEW_END, REVIEW_START } from "../src/export/review.js";
 import { exportClaudeMemory, indexedItems, INDEX_LINES_MAX, MEMORY_END, MEMORY_START, memoryDir, renderIndexBlock, renderNote } from "../src/export/claude-memory.js";
 import { exportKiroMemories, kiroScope, type KiroMemory } from "../src/export/kiro.js";
@@ -347,5 +348,50 @@ describe("Kiro", () => {
     expect(index.indexOf("Dependencies (from the lockfile):")).toBeGreaterThan(index.indexOf("conv0001"));
     expect(index).toContain("— hono@4.6.2 convention:");
     expect(kiroMemories([up], "repo:github.com/acme/api", 10)[0]!.content).toContain("for the dependency hono@4.6.2)");
+  });
+});
+
+describe("personal memory export", () => {
+  const items = [
+    item("me000001", { scope: "me", kind: "convention", title: "Terse answers", body: "No preamble, short sentences.", created_at: 1 }),
+    item("me000002", { scope: "me", kind: "gotcha", title: "NixOS shebangs", body: "Use /usr/bin/env; /bin/bash is absent on my machine.", created_at: 2 }),
+    item("me000003", { scope: "me", kind: "status", title: "Not durable", body: "Left out.", created_at: 3 }),
+    item("team0001", { kind: "convention", title: "Team rule", body: "Stays out of personal files." }),
+    item("org00001", { scope: "org", kind: "convention", title: "Org rule", body: "Stays out too." }),
+  ];
+
+  it("renders only the durable personal items, oldest first", () => {
+    const text = renderMeRules(items, 10);
+    expect(text).toContain("# How I work");
+    expect(text).toContain("- Terse answers. No preamble, short sentences. <!-- mp:me000001 -->\n- NixOS shebangs. Use /usr/bin/env; /bin/bash is absent on my machine. <!-- mp:me000002 -->");
+    expect(text).not.toContain("Team rule");
+    expect(text).not.toContain("Org rule");
+    expect(text).not.toContain("Not durable");
+    expect(renderMeRules([], 10)).toContain("No personal items yet.");
+  });
+
+  it("writes only where a harness directory exists, keeps the rest of the Codex file, checks and removes", () => {
+    const home = path.join(root, "home");
+    mkdirSync(path.join(home, ".claude"), { recursive: true });
+    const first = exportMe(items, home, { now: 10 });
+    expect(first.changed).toEqual([`~/${ME_CLAUDE_FILE}`]);
+    expect(first.skipped).toEqual(["~/.codex"]);
+    expect(first.count).toBe(2);
+    expect(readFileSync(path.join(home, ME_CLAUDE_FILE), "utf8")).toBe(renderMeRules(items, 10));
+    expect(exportMe(items, home, { now: 10, check: true }).changed).toEqual([]);
+
+    mkdirSync(path.join(home, ".codex"), { recursive: true });
+    writeFileSync(path.join(home, ME_CODEX_FILE), "# My Codex rules\n\nAlways run tests.\n");
+    expect(exportMe(items, home, { now: 10, check: true }).changed).toEqual([`~/${ME_CODEX_FILE}`]);
+    const second = exportMe(items, home, { now: 10 });
+    expect(second.changed).toEqual([`~/${ME_CODEX_FILE}`]);
+    const codex = readFileSync(path.join(home, ME_CODEX_FILE), "utf8");
+    expect(codex.startsWith("# My Codex rules\n\nAlways run tests.\n\n" + ME_START)).toBe(true);
+    expect(codex.trimEnd().endsWith(ME_END)).toBe(true);
+    expect(exportMe(items, home, { now: 10 }).changed).toEqual([]);
+
+    expect(removeMeExport(home)).toEqual([`~/${ME_CLAUDE_FILE}`, `~/${ME_CODEX_FILE} block`]);
+    expect(existsSync(path.join(home, ME_CLAUDE_FILE))).toBe(false);
+    expect(readFileSync(path.join(home, ME_CODEX_FILE), "utf8")).toBe("# My Codex rules\n\nAlways run tests.\n");
   });
 });

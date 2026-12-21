@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { readFileSync } from "node:fs";
-import { KINDS, MeshpointClient, ORG_BRANCH, ORG_PROJECT, UPSTREAM_PROJECT, type Anchor, type Check, type Item, type ItemInput, type Kind, type PutResult } from "@meshpoint/sdk";
+import { KINDS, ME_BRANCH, ME_PROJECT, MeshpointClient, ORG_BRANCH, ORG_PROJECT, UPSTREAM_PROJECT, type Anchor, type Check, type Item, type ItemInput, type Kind, type PutResult } from "@meshpoint/sdk";
 import { deriveAnchors, lineRanges, parseAnchorFlag } from "./anchors.js";
 import type { Checkpoints } from "./checkpoints.js";
 import type { Config, RepoContext } from "./config.js";
@@ -168,9 +168,9 @@ interface ItemDeps {
   sha?: (root: string) => string;
 }
 
-// Items and the scope they were written to: the checkout's branch, the organization scope, or
-// upstream memory for one package.
-export type ItemScope = "org" | "upstream";
+// Items and the scope they were written to: the checkout's branch, the organization scope,
+// upstream memory for one package, or the caller's personal memory.
+export type ItemScope = "org" | "upstream" | "me";
 
 function clientFor(deps: ItemDeps): MeshpointClient {
   return new MeshpointClient({
@@ -282,7 +282,9 @@ export function renderReceipt(out: PutOutcome, where: { project: string; branch:
   const place =
     where.scope === "org"
       ? "the organization scope (every repository)"
-      : where.scope === "upstream"
+      : where.scope === "me"
+        ? "your personal memory (every repository; only you see them)"
+        : where.scope === "upstream"
         ? `upstream memory for ${where.branch}${where.range ? `@${where.range}` : " (every version)"}`
         : `${where.branch} of ${where.project}`;
   // The platform names the held ids; an older platform's answer leaves them out, and then the
@@ -336,6 +338,11 @@ export function orgContext(root: string): RepoContext {
   return { project: ORG_PROJECT, branch: ORG_BRANCH, root };
 }
 
+// The caller's personal memory as a repo context: `meshpoint items put --me` writes there from any directory.
+export function meContext(root: string): RepoContext {
+  return { project: ME_PROJECT, branch: ME_BRANCH, root };
+}
+
 // Upstream memory for one npm package as a repo context: `meshpoint items put --package <name@range>`.
 // The branch is the package name; the range rides on the items.
 export function upstreamContext(spec: string, root: string): { repo: RepoContext; range: string } {
@@ -387,8 +394,12 @@ export async function retractItems(prefixes: readonly string[], deps: ItemDeps):
   if (prefixes.length === 0) throw new Error("retract needs at least one item id");
   const client = clientFor(deps);
   const retracted: string[] = [];
-  for (const id of await resolveIds(prefixes, deps, client)) {
-    if ((await client.retract(id)).found) retracted.push(id);
+  const { items } = await client.recall({ budget: ALL_ITEMS_BUDGET, fresh: true });
+  // A personal item rides in every recall; its retraction goes to personal memory, not the branch.
+  const mine = clientFor({ ...deps, repo: meContext(deps.repo.root) });
+  for (const id of resolveAgainst(prefixes, items, deps.repo.branch)) {
+    const target = items.find((i) => i.id === id)?.scope === "me" ? mine : client;
+    if ((await target.retract(id)).found) retracted.push(id);
   }
   return { retracted };
 }

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Checkpoints } from "../src/checkpoints.js";
-import { blameItem, branchItems, confirmItems, orgContext, parseItemArgs, parseItems, putItems, renderBlame, renderReceipt, renderWhy, retractItems, shortId, upstreamContext, whyPath } from "../src/items.js";
+import { blameItem, branchItems, confirmItems, meContext, orgContext, parseItemArgs, parseItems, putItems, renderBlame, renderReceipt, renderWhy, retractItems, shortId, upstreamContext, whyPath } from "../src/items.js";
 import { Touched } from "../src/touched.js";
 
 let dir: string;
@@ -191,6 +191,32 @@ describe("items put", () => {
     const pinned = await confirmItems(["abcd"], { ...deps, sha: () => "a".repeat(40), exists: () => true, read: () => "export const flushMax = 5;\n" });
     expect(pinned).toEqual({ confirmed: ["abcd1234-x"], pinned: ["abcd1234-x"] });
     expect(calls.at(-1)?.body).toEqual({ project: "p", id: "abcd1234-x", commit_sha: "a".repeat(40), anchors: [{ path: "src/a.ts", text: "flushMax", lines: [1, 1] }] });
+  });
+
+  it("names personal memory as a repo context and in the receipt", () => {
+    expect(meContext("/repo")).toEqual({ project: "_me", branch: "me", root: "/repo" });
+    const out = { count: 1, superseded: 0, missing: [], items: [{ id: "11112222-3333-4444-5555-666677778888", kind: "convention" as const, title: "Terse answers", body: "No preamble.", refs: [] }] };
+    expect(renderReceipt(out as any, { ...meContext("/repo"), scope: "me" }).split("\n")[0]).toBe("Meshpoint wrote 1 item on your personal memory (every repository; only you see them):");
+  });
+
+  it("retracts a personal item against personal memory, a branch item against the branch", async () => {
+    const calls: { url: string; body: any }[] = [];
+    const items = [
+      { id: "aaaa1111-x", kind: "todo", title: "a", body: "b", branch: "master", created_at: 1, confirmations: 0, retracted: 0, provenance: "" },
+      { id: "bbbb2222-y", kind: "convention", title: "b", body: "b", branch: "me", scope: "me", created_at: 1, confirmations: 0, retracted: 0, provenance: "" },
+    ];
+    const fetchImpl = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      calls.push({ url, body: init?.body ? JSON.parse(init.body as string) : undefined });
+      if (url.includes("/v1/recall")) return Response.json({ project: "p", branch: "master", checkpoint: null, items, generated_at: 1, source: "do" });
+      return Response.json({ found: true }, { status: 202 });
+    });
+    const deps = { config: { baseUrl: "https://api.test", token: "tok" }, repo: { project: "p", branch: "master", root: "/repo" }, fetch: fetchImpl as unknown as typeof fetch };
+    expect(await retractItems(["aaaa", "bbbb"], deps)).toEqual({ retracted: ["aaaa1111-x", "bbbb2222-y"] });
+    expect(calls.filter((c) => c.url.endsWith("/v1/retract")).map((c) => [c.body.project, c.body.id])).toEqual([
+      ["p", "aaaa1111-x"],
+      ["_me", "bbbb2222-y"],
+    ]);
   });
 
   it("retracts by unique id prefix against the branch's live items", async () => {
