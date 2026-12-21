@@ -128,7 +128,9 @@ export async function runClaudeCodeTap(payload: HookPayload, deps: TapDeps): Pro
     // parent got at session start: rules first, then the items, teammates and checkpoint.
     case "SessionStart":
     case "SubagentStart": {
-      const text = await tap.start();
+      // After a compaction the items come back, and so do the session's own files, commands and
+      // corrections, which the summary keeps worst.
+      const text = [await tap.start(), ...(event === "SessionStart" && payload.source === "compact" ? [tap.recovery(transcript())] : [])].filter(Boolean).join("\n\n");
       return text ? JSON.stringify({ hookSpecificOutput: { hookEventName: event, additionalContext: text } }) : "{}";
     }
     case "UserPromptSubmit":

@@ -16,7 +16,7 @@ import { connectOpenclaw } from "./openclaw/connect.js";
 import { connectOpencode } from "./opencode/connect.js";
 import { ReplyLog, runOpenclawTap, type OpenclawEvent } from "./openclaw/tap.js";
 import { connectPi } from "./pi/connect.js";
-import { defaultBranch, listFiles, renderCheck, runCheck } from "./check.js";
+import { defaultBranch, gateBlockingChecks, listFiles, renderCheck, renderGate, runCheck } from "./check.js";
 import { Checkpoints } from "./checkpoints.js";
 import { configPath, deleteConfig, loadConfig, repoContext, saveConfig, spoolDir, stateDir, type Config } from "./config.js";
 import { SessionCache } from "./context.js";
@@ -114,6 +114,7 @@ const USAGE = `meshpoint <command>
   items put [--org | --me | --package <name[@range]>] [--json]
             --item <kind> <title> <body> [--key <slot>] [--supersedes <id>[,<id>]]
             [--check <glob> <pattern> [--block]] [--applies <glob>] [--anchor <path>:<text>] [--item ...]
+            [--block-anyway]
   items put --file <path> | items put < items.json
                                            prints a receipt: each item with its id, what was superseded,
                                            what is held for review (--json for the raw answer)
@@ -121,7 +122,10 @@ const USAGE = `meshpoint <command>
                                            stdin form takes a JSON array of {kind, title, body, key?,
                                            supersedes?, check?}; a check makes the edit hook warn when
                                            a change to a file matching glob contains the pattern;
-                                           --block (admins) makes it deny the edit in Claude Code;
+                                           --block (admins) makes it deny the edit in Claude Code,
+                                           after a dry run over the checkout: a rule the code already
+                                           breaks in more than 10 files or 25 places is written as a
+                                           warning instead, unless --block-anyway is given;
                                            backticked identifiers in the text pin the item to the
                                            files it names (stale when the text is gone, ? when its
                                            line changed); --anchor pins a quote the text lacks
@@ -432,7 +436,15 @@ async function main(argv: string[]): Promise<number> {
         return 0;
       }
       const file = flag(args, "--file");
-      const drafts = args.includes("--item") ? parseItemArgs(args.slice(1)) : parseItems(file ? readFileSync(file, "utf8") : await readStdin());
+      const anyway = args.includes("--block-anyway");
+      const plain = args.filter((a) => a !== "--block-anyway");
+      let drafts = plain.includes("--item") ? parseItemArgs(plain.slice(1)) : parseItems(file ? readFileSync(file, "utf8") : await readStdin());
+      // A blocking check is run over the checkout first; one the code already breaks widely is written as a warning.
+      if (!anyway && drafts.some((d) => d.check?.block)) {
+        const gated = gateBlockingChecks(drafts, repo.root, listFiles(repo.root), Date.now());
+        drafts = gated.drafts;
+        for (const g of gated.gates) console.error(renderGate(g));
+      }
       const out = await withAuth(config, (c) => putItems(drafts, { config: c, repo, checkpoints: new Checkpoints(stateDir()), touched: new Touched(stateDir()) }));
       for (const m of out.missing) console.error(`ref not found: ${m}`);
       // The receipt is what the agent relays to the user; --json keeps the old machine-readable line.

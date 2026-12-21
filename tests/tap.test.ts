@@ -113,6 +113,26 @@ describe("claude code tap", () => {
     expect(await runClaudeCodeTap(payload("SessionStart"), d3)).toBe("{}");
   });
 
+  it("adds the session's own files, commands and corrections after a compaction, and only then", async () => {
+    const transcript = [
+      JSON.stringify({ type: "user", message: { content: "add tests" }, timestamp: "2024-01-01T00:00:00Z" }),
+      JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "Running." }, { type: "tool_use", name: "Bash", input: { command: "npm test" } }, { type: "tool_use", input: { file_path: "/repo/src/a.ts" } }] }, timestamp: "2024-01-01T00:01:00Z" }),
+      JSON.stringify({ type: "user", message: { content: "no, use vitest run, not npm test" }, timestamp: "2024-01-01T00:02:00Z" }),
+      JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", name: "Bash", input: { command: "npx vitest run" } }, { type: "tool_use", name: "Bash", input: { command: "git status" } }, { type: "tool_use", name: "Bash", input: { command: "git status" } }, { type: "tool_use", input: { file_path: "/repo/src/b.ts" } }, { type: "tool_use", input: { file_path: "/repo/src/a.ts" } }, { type: "tool_use", input: { file_path: "/elsewhere/c.ts" } }] }, timestamp: "2024-01-01T00:03:00Z" }),
+    ].join("\n");
+    const d = deps({ readTranscript: () => transcript });
+    const plain = JSON.parse(await runClaudeCodeTap(payload("SessionStart", { source: "startup" }), d)).hookSpecificOutput.additionalContext as string;
+    expect(plain).not.toContain("This session before compaction");
+    const compact = JSON.parse(await runClaudeCodeTap(payload("SessionStart", { source: "compact" }), deps({ readTranscript: () => transcript }))).hookSpecificOutput.additionalContext as string;
+    expect(compact).toContain("# Meshpoint: github.com--acme--web @ master");
+    const idx = compact.indexOf("## This session before compaction (recovered by Meshpoint: read from the transcript, not summarized)");
+    expect(idx).toBeGreaterThan(compact.indexOf("Use KV"));
+    const block = compact.slice(idx);
+    expect(block).toContain("Files edited (2, latest first): src/a.ts, src/b.ts");
+    expect(block).toContain("Commands run (count): `git status` ×2 · `npm test` · `npx vitest run`");
+    expect(block).toContain("Corrections the user typed, still binding:\n- \"no, use vitest run, not npm test\" (src/b.ts, src/a.ts)");
+  });
+
   it("gives a subagent the same block at SubagentStart, under that event name", async () => {
     const d = deps();
     const parent = JSON.parse(await runClaudeCodeTap(payload("SessionStart", { source: "startup" }), d)).hookSpecificOutput.additionalContext as string;

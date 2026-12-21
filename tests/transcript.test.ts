@@ -26,3 +26,16 @@ describe("transcript", () => {
     expect(lastAssistantTurn([])).toBeNull();
   });
 });
+
+describe("commands", () => {
+  it("keeps the first line of each Bash command the assistant ran", () => {
+    const jsonl = [
+      JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", name: "Bash", input: { command: "npm test\n# second line" } }, { type: "tool_use", input: { file_path: "/r/a.ts" } }] } }),
+      JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", name: "Bash", input: { command: "  git status  " } }] } }),
+    ].join("\n");
+    const entries = parseTranscript(jsonl);
+    expect(entries).toHaveLength(2);
+    expect(entries[0]).toMatchObject({ role: "assistant", paths: ["/r/a.ts"], commands: ["npm test"] });
+    expect(entries[1]).toMatchObject({ commands: ["git status"], paths: [] });
+  });
+});

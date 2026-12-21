@@ -5,6 +5,8 @@ export interface TranscriptEntry {
   role: "user" | "assistant";
   text: string;
   paths: string[];
+  // Shell commands the assistant ran in this record (Bash tool calls), first line each.
+  commands?: string[];
   // Epoch ms from the record's timestamp; 0 when absent.
   at: number;
 }
@@ -30,6 +32,7 @@ export function parseTranscript(jsonl: string): TranscriptEntry[] {
     const content = message?.content;
     const texts: string[] = [];
     const paths: string[] = [];
+    const commands: string[] = [];
     if (typeof content === "string") texts.push(content);
     else if (Array.isArray(content)) {
       for (const block of content) {
@@ -40,15 +43,16 @@ export function parseTranscript(jsonl: string): TranscriptEntry[] {
             const v = block.input[key];
             if (typeof v === "string" && v) paths.push(v);
           }
+          if (typeof block.input.command === "string" && block.input.command.trim()) commands.push(block.input.command.trim().split("\n")[0]!.trim());
         }
       }
     }
     const text = texts.join("\n").trim();
-    if (!text && paths.length === 0) continue;
+    if (!text && paths.length === 0 && commands.length === 0) continue;
     // Tool results arrive as "user" records with no prose; skip those so turns stay human.
     if (parsed.type === "user" && !text) continue;
     const at = typeof parsed.timestamp === "string" ? Date.parse(parsed.timestamp) || 0 : 0;
-    entries.push({ role: parsed.type, text, paths, at });
+    entries.push({ role: parsed.type, text, paths, ...(commands.length > 0 ? { commands } : {}), at });
   }
   return entries;
 }

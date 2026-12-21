@@ -10,6 +10,7 @@ import type { Config, RepoContext } from "./config.js";
 import type { Health } from "./health.js";
 import { budgetLine, detailsOf, instructionFiles, instructionTokens, itemsForFile, PRECEDENCE_LINE, renderEditNotice, renderImportNudge, staleForFile, type SessionCache } from "./context.js";
 import { shortId } from "./items.js";
+import { renderRecovery } from "./recovery.js";
 import { directDependencies } from "./lockfile.js";
 import type { Spool, SpooledTurn } from "./spool.js";
 import type { Touched } from "./touched.js";
@@ -352,6 +353,11 @@ export class Tap {
     if (!next) return false;
     this.config = next;
     return true;
+  }
+
+  // The compact-event addition: this session's own files, commands and corrections, from the transcript.
+  recovery(entries: readonly TranscriptEntry[]): string {
+    return renderRecovery(entries, (p) => this.relative(p));
   }
 
   // Repo-relative with forward slashes, or null for a path outside the repository.

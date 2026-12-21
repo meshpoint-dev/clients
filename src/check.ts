@@ -4,7 +4,7 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync, statSync } from "node:fs";
 import path from "node:path";
-import { isExpired, matchesGlob, type Item } from "@meshpoint/sdk";
+import { isExpired, matchesGlob, type Check, type Item } from "@meshpoint/sdk";
 import { CHECK_MATCH_CHARS } from "./checks.js";
 
 export interface Finding {
@@ -111,4 +111,47 @@ export function renderCheck(r: CheckReport): string {
   else if (r.findings.length === 0) lines.push(`ok: ${r.files} file${r.files === 1 ? "" : "s"} against ${r.checks} check${r.checks === 1 ? "" : "s"} on ${r.branch}`);
   else lines.push(`${r.findings.length} finding${r.findings.length === 1 ? "" : "s"} in ${new Set(r.findings.map((f) => f.path)).size} file${new Set(r.findings.map((f) => f.path)).size === 1 ? "" : "s"}, ${r.checks} check${r.checks === 1 ? "" : "s"} on ${r.branch}`);
   return lines.join("\n");
+}
+
+// Before a blocking check is written, it is run over the checkout. A rule the code already breaks
+// in many places would deny edits to every one of those files on the next touch, so over the
+// limits the check is written as a warning, with the count, and the writer can fix the code or
+// pass --block-anyway. The glob's reach is reported too.
+export const BLOCK_GATE_FILES = 10;
+export const BLOCK_GATE_HITS = 25;
+
+export interface BlockGate {
+  glob: string;
+  pattern: string;
+  // Files the glob selects, and all files considered.
+  matched: number;
+  files: number;
+  // Places and files where the pattern already matches.
+  hits: number;
+  hitFiles: number;
+  // Whether the check stays blocking.
+  blocks: boolean;
+}
+
+export function gateBlockingChecks<T extends { check?: Check }>(drafts: readonly T[], root: string, files: readonly string[], now: number, read: (abs: string) => string | null = readText): { drafts: T[]; gates: BlockGate[] } {
+  const gates: BlockGate[] = [];
+  const out = drafts.map((d, n) => {
+    if (!d.check?.block) return d;
+    const probe = { id: `draft-${n}`, branch: "", kind: "convention", title: "", body: "", created_at: now, confirmations: 0, retracted: 0, provenance: "", refs: [], paths: [], check: d.check } as unknown as Item;
+    const matched = files.filter((f) => matchesGlob(d.check!.glob, f));
+    const findings = runCheck([probe], "", root, matched, now, read).findings;
+    const hitFiles = new Set(findings.map((f) => f.path)).size;
+    const blocks = hitFiles <= BLOCK_GATE_FILES && findings.length <= BLOCK_GATE_HITS;
+    gates.push({ glob: d.check.glob, pattern: d.check.pattern, matched: matched.length, files: files.length, hits: findings.length, hitFiles, blocks });
+    if (blocks) return d;
+    const { block: _dropped, ...check } = d.check;
+    return { ...d, check };
+  });
+  return { drafts: out, gates };
+}
+
+export function renderGate(g: BlockGate): string {
+  const reach = `${g.matched} of ${g.files} tracked files match ${g.glob}`;
+  if (g.blocks) return `check ${g.glob} /${g.pattern}/ blocks: ${g.hits === 0 ? "no hits" : `${g.hits} hit${g.hits === 1 ? "" : "s"} in ${g.hitFiles} file${g.hitFiles === 1 ? "" : "s"}`} in this checkout; ${reach}.`;
+  return `check ${g.glob} /${g.pattern}/ written as a warning, not blocking: it already matches ${g.hits} place${g.hits === 1 ? "" : "s"} in ${g.hitFiles} file${g.hitFiles === 1 ? "" : "s"} of this checkout (limit ${BLOCK_GATE_FILES} files or ${BLOCK_GATE_HITS} hits), so blocking would deny the next edit to each of them. Fix or narrow the glob, then rerun with --block; or pass --block-anyway. ${reach}.`;
 }

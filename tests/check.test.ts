@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import type { Item } from "@meshpoint/sdk";
-import { defaultBranch, listFiles, readText, renderCheck, runCheck, scanText } from "../src/check.js";
+import { BLOCK_GATE_FILES, defaultBranch, gateBlockingChecks, listFiles, readText, renderCheck, renderGate, runCheck, scanText } from "../src/check.js";
 
 function item(id: string, over: Partial<Item> = {}): Item {
   return { id, branch: "master", kind: "convention", title: id, body: "b", created_at: 1, confirmations: 0, retracted: 0, provenance: "", refs: [], paths: [], commit_sha: "", state: "ok", verified_at: 0, stale_count: 0, key: "", superseded_by: "", confirmed_at: 0, ...over };
@@ -64,5 +64,35 @@ describe("meshpoint check", () => {
     ]);
     expect(renderCheck(runCheck([noGrep], "master", root, ["README.md"], now))).toBe("ok: 0 files against 1 check on master");
     expect(renderCheck(runCheck([gone], "master", root, ["README.md"], now))).toBe("no convention checks on master");
+  });
+});
+
+describe("gateBlockingChecks", () => {
+  const files = Array.from({ length: 30 }, (_, i) => `src/f${i}.ts`).concat(["README.md"]);
+  const read = (abs: string) => (abs.endsWith(".ts") ? "console.log(1);\nconsole.log(2);\n" : "no logs here");
+
+  it("keeps a block whose rule the checkout does not break, and reports the reach", () => {
+    const drafts = [{ kind: "convention" as const, title: "No grep", body: "b", check: { glob: "**/*.ts", pattern: "\\bgrep\\b", block: true } }];
+    const { drafts: out, gates } = gateBlockingChecks(drafts, "/repo", files, 1, read);
+    expect(out[0]!.check).toEqual({ glob: "**/*.ts", pattern: "\\bgrep\\b", block: true });
+    expect(gates).toEqual([{ glob: "**/*.ts", pattern: "\\bgrep\\b", matched: 30, files: 31, hits: 0, hitFiles: 0, blocks: true }]);
+    expect(renderGate(gates[0]!)).toBe("check **/*.ts /\\bgrep\\b/ blocks: no hits in this checkout; 30 of 31 tracked files match **/*.ts.");
+  });
+
+  it("drops the block from a rule the checkout already breaks widely, and leaves other drafts alone", () => {
+    const drafts = [
+      { kind: "convention" as const, title: "Logger only", body: "b", check: { glob: "src/**", pattern: "console\\.log", block: true } },
+      { kind: "gotcha" as const, title: "Plain", body: "b" },
+      { kind: "convention" as const, title: "Warn only", body: "b", check: { glob: "src/**", pattern: "console\\.log" } },
+    ];
+    const { drafts: out, gates } = gateBlockingChecks(drafts, "/repo", files, 1, read);
+    expect(out[0]!.check).toEqual({ glob: "src/**", pattern: "console\\.log" });
+    expect(out[1]).toEqual(drafts[1]);
+    expect(out[2]).toEqual(drafts[2]);
+    expect(gates).toHaveLength(1);
+    expect(gates[0]).toMatchObject({ hits: 60, hitFiles: 30, blocks: false });
+    expect(gates[0]!.hitFiles).toBeGreaterThan(BLOCK_GATE_FILES);
+    expect(renderGate(gates[0]!)).toContain("written as a warning, not blocking: it already matches 60 places in 30 files of this checkout (limit 10 files or 25 hits)");
+    expect(renderGate(gates[0]!)).toContain("--block-anyway");
   });
 });

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.39.0
+
+Two guards. A blocking check is run over the checkout before it is written: a rule the code already breaks in more than 10 files or 25 places is written as a warning instead, with the count and the glob's reach on stderr; `--block-anyway` skips the gate. In Claude Code, the block injected after a compaction ends with **This session before compaction**: the files the agent edited, the commands it ran more than once or that run tests, and the corrections the user typed, read from the transcript rather than summarized (2026-12-21).
+
 ## 1.38.0
 
 `meshpoint connect mcp` prints how cloud agents reach the hosted MCP server at `https://api.meshpoint.dev/mcp` with a service-account token: Claude Code (`claude mcp add --transport http`, `.mcp.json`), Codex (`config.toml`), the Copilot coding agent (repository MCP configuration). The hosted server serves the same five tools; each takes the repository and branch (2026-12-21).
