@@ -38,4 +38,25 @@ describe("Health units", () => {
       { harness: "codex", event: "edit", fired: 1, failed: 0, ms: 12 },
     ]);
   });
+
+  it("counts the items a notice showed and the check that fired, per id, and merges them back after a failed send", () => {
+    const h = new Health(dir);
+    const t = 1_700_000_000_000;
+    h.record("p", "notice", true, 0, t, 2, ["a1", "b2"]);
+    h.record("p", "notice", true, 0, t + 1, 1, ["a1"]);
+    h.record("p", "check", true, 0, t + 2, 0, ["c3"]);
+    h.record("p", "check", true, 0, t + 3, 0, ["c3"]);
+    expect(h.recent("p", t + 10)).toEqual([
+      { event: "notice", fired: 2, failed: 0, ms: 0, units: 3 },
+      { event: "check", fired: 2, failed: 0, ms: 0 },
+    ]);
+    const taken = h.take("p", "claude-code");
+    expect(taken.stats).toEqual([
+      { harness: "claude-code", event: "notice", fired: 2, failed: 0, ms: 0, units: 3, items: { a1: 2, b2: 1 } },
+      { harness: "claude-code", event: "check", fired: 2, failed: 0, ms: 0, items: { c3: 2 } },
+    ]);
+    h.record("p", "check", true, 0, t + 4, 0, ["c3", "d4"]);
+    taken.restore();
+    expect(h.take("p", "claude-code").stats.find((s) => s.event === "check")).toEqual({ harness: "claude-code", event: "check", fired: 3, failed: 0, ms: 0, items: { c3: 3, d4: 1 } });
+  });
 });

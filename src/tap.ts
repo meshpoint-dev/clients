@@ -183,7 +183,7 @@ export class Tap {
         return { out: warnings.length > 0 ? renderEditNotice(rel, [], [], this.now(), warnings) : "", reached: true };
       }
       const shown = await this.notice(rel, warnings);
-      if (shown.items > 0) this.deps.health?.record(this.repo.project, "notice", true, 0, this.now(), shown.items);
+      if (shown.items > 0) this.deps.health?.record(this.repo.project, "notice", true, 0, this.now(), shown.items, shown.ids);
       return shown;
     });
     return { notice, blocks: violations.filter((v) => v.block) };
@@ -195,7 +195,7 @@ export class Tap {
     const cached = this.deps.cache?.loadRecall(this.deps.session);
     if (!cached) return [];
     const violations = evaluateChecks(cached.items, cached.verdicts, rel, newText, this.now());
-    for (let n = 0; n < violations.length; n += 1) this.deps.health?.record(this.repo.project, "check", true, 0, this.now());
+    for (const v of violations) this.deps.health?.record(this.repo.project, "check", true, 0, this.now(), 0, [v.item.id]);
     return violations;
   }
 
@@ -206,7 +206,7 @@ export class Tap {
     return (await this.notice(rel)).out;
   }
 
-  private async notice(rel: string, warnings: readonly string[] = []): Promise<Outcome<string> & { items: number }> {
+  private async notice(rel: string, warnings: readonly string[] = []): Promise<Outcome<string> & { items: number; ids: string[] }> {
     const cached = this.deps.cache?.loadRecall(this.deps.session);
     const ctx = await Promise.race([
       this.client(this.repo.branch).context(rel).catch(() => null),
@@ -221,7 +221,7 @@ export class Tap {
     // with the reason: the edit is the moment to fix or confirm them.
     const stale = cached ? staleForFile(cached.items, details, rel) : [];
     const items = [...stale, ...own, ...fetched.filter((i) => i.from_project || i.pending)];
-    return { out: renderEditNotice(rel, items, ctx?.presence ?? [], this.now(), warnings, details), reached: ctx !== null, items: items.length };
+    return { out: renderEditNotice(rel, items, ctx?.presence ?? [], this.now(), warnings, details), reached: ctx !== null, items: items.length, ids: items.map((i) => i.id) };
   }
 
   async user(prompt: string): Promise<void> {

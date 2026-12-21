@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.36.0
+
+Rule cost. The hooks now report, with the counts they already send, which items an edit notice showed and which check fired, by item id. The platform keeps a lifetime count per item and the project page and the Monday digest list the costliest items: what each adds to every session-start block (tokens times sessions this week) against its confirmations, the edits it was shown at and whether its check ever fired. A check that has not fired in 90 days on an item at least that old becomes a retirement proposal for an admin: applying writes the item again without the check. Needs @meshpoint/sdk 1.22.0 and a platform that reads `items` in hook stats (2026-12-21).
+
 ## 1.35.0
 
 Subagents get the rules. The Claude Code adapter adds a `SubagentStart` hook: every subagent Claude Code spawns with the Agent tool receives the same block the parent received at session start, team principles and the precedence sentence first, then the items, teammates and checkpoint. A subagent starts with a fresh context and never sees the parent's session-start hook output, so until now the agents that did most of the file work ran without the team's conventions. Run `meshpoint connect claude-code` once per connected repository (or at user scope) to add the hook to the settings file; existing hooks are kept.

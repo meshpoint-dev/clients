@@ -17,6 +17,8 @@ interface Counts {
   failed: number;
   ms: number;
   units?: number;
+  // Per-item counts for the event, by item id: shown at an edit (`notice`), check fired (`check`).
+  items?: Record<string, number>;
 }
 
 interface HealthFile {
@@ -56,12 +58,16 @@ export class Health {
     writeFileSync(file, `${JSON.stringify(data)}\n`, { mode: 0o600 });
   }
 
-  record(project: string, event: string, reached: boolean, ms: number, at: number, units = 0): void {
+  // `items` names the items this run concerned (shown at the edit, or the check that fired); the
+  // platform keeps a lifetime count per item from them.
+  record(project: string, event: string, reached: boolean, ms: number, at: number, units = 0, items: readonly string[] = []): void {
     const data = this.read(project);
     const rounded = Math.max(0, Math.round(ms));
     const run: Run = units > 0 ? [event, reached ? 1 : 0, rounded, at, units] : [event, reached ? 1 : 0, rounded, at];
     data.runs = [...data.runs.filter((r) => r[3] > at - HEALTH_WINDOW_MS), run].slice(-RUNS_CAP);
-    data.unsent[event] = add(data.unsent[event], { fired: 1, failed: reached ? 0 : 1, ms: rounded, ...(units > 0 ? { units } : {}) });
+    const counted: Record<string, number> = {};
+    for (const id of items) counted[id] = (counted[id] ?? 0) + 1;
+    data.unsent[event] = add(data.unsent[event], { fired: 1, failed: reached ? 0 : 1, ms: rounded, ...(units > 0 ? { units } : {}), ...(items.length > 0 ? { items: counted } : {}) });
     this.write(project, data);
   }
 
@@ -93,5 +99,7 @@ export class Health {
 
 function add(cur: Counts | undefined, more: Counts): Counts {
   const units = (cur?.units ?? 0) + (more.units ?? 0);
-  return { fired: (cur?.fired ?? 0) + more.fired, failed: (cur?.failed ?? 0) + more.failed, ms: (cur?.ms ?? 0) + more.ms, ...(units > 0 ? { units } : {}) };
+  const items: Record<string, number> = { ...(cur?.items ?? {}) };
+  for (const [id, n] of Object.entries(more.items ?? {})) items[id] = (items[id] ?? 0) + n;
+  return { fired: (cur?.fired ?? 0) + more.fired, failed: (cur?.failed ?? 0) + more.failed, ms: (cur?.ms ?? 0) + more.ms, ...(units > 0 ? { units } : {}), ...(Object.keys(items).length > 0 ? { items } : {}) };
 }
