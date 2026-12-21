@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.42.0
+
+`items retract` resolves an id prefix the current branch does not know against every branch of the project (`@meshpoint/sdk` 1.25.0 `listItems({ all: true })`, platform `GET /v1/items?all=1`), so an item the stale-items reminder names from a merged feature branch can be retracted from the base branch. A prefix the branch knows never triggers the wider lookup (2026-12-21).
+
 ## 1.41.0
 
 Hooks go quiet. In Claude Code and Codex the checkpoint nudge, the stale-items reminder and the corrections nudge no longer block the Stop hook, which Claude Code showed as "Stop hook reported a problem" on every routine checkpoint; they ride as hidden context on the next prompt, and on the session start after a compaction. A reply is now one Stop (one answer to one prompt), recorded per session in `~/.local/state/meshpoint/replies/`, instead of every assistant record in the transcript, where each tool call counted and one long turn looked like fifty replies. The skill tells the agent to say nothing about the checkpoint; held items are still named in one line. New `meshpoint config set verbosity quiet|normal` writes a committed `.meshpoint.json` at the repository root (`--user` writes the login config; the project file wins; `quiet` is the default), `config get verbosity` and `meshpoint doctor` show the effective value, and `normal` lets the agent add one line with the item count. OpenCode counts a message with several text parts as one reply (2026-12-21).

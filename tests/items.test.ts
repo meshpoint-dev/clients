@@ -219,6 +219,27 @@ describe("items put", () => {
     ]);
   });
 
+  it("resolves a prefix the branch does not know against every branch of the project", async () => {
+    const calls: { url: string; body: any }[] = [];
+    const item = (id: string, branch: string) => ({ id, kind: "todo", title: id, body: "b", branch, created_at: 1, confirmations: 0, retracted: 0, provenance: "" });
+    const fetchImpl = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      calls.push({ url, body: init?.body ? JSON.parse(init.body as string) : undefined });
+      if (url.includes("/v1/recall")) return Response.json({ project: "p", branch: "main", checkpoint: null, items: [item("aaaa1111-x", "main")], generated_at: 1, source: "do" });
+      if (url.includes("/v1/items?")) return Response.json({ items: [item("aaaa1111-x", "main"), item("ffff2222-y", "feat"), item("ffff3333-z", "feat")] });
+      return Response.json({ found: true }, { status: 202 });
+    });
+    const deps = { config: { baseUrl: "https://api.test", token: "tok" }, repo: { project: "p", branch: "main", root: "/repo" }, fetch: fetchImpl as unknown as typeof fetch };
+    expect(await retractItems(["aaaa", "ffff2"], deps)).toEqual({ retracted: ["aaaa1111-x", "ffff2222-y"] });
+    expect(calls.filter((c) => c.url.includes("/v1/items?")).map((c) => c.url)).toEqual(["https://api.test/v1/items?project=p&all=1&limit=2000"]);
+    expect(calls.filter((c) => c.url.endsWith("/v1/retract")).map((c) => c.body.id)).toEqual(["aaaa1111-x", "ffff2222-y"]);
+    await expect(retractItems(["ffff"], deps)).rejects.toThrow(/matches 2 items/);
+    // A prefix the branch knows never reaches the project-wide list.
+    calls.length = 0;
+    await retractItems(["aaaa"], deps);
+    expect(calls.some((c) => c.url.includes("/v1/items?"))).toBe(false);
+  });
+
   it("retracts by unique id prefix against the branch's live items", async () => {
     const calls: { url: string; body: any }[] = [];
     const items = ["aaaa1111-x", "aaaa2222-y", "bbbb3333-z"].map((id) => ({ id, kind: "todo", title: id, body: "b", branch: "master", created_at: 1, confirmations: 0, retracted: 0, provenance: "" }));
@@ -226,11 +247,12 @@ describe("items put", () => {
       const url = String(input);
       calls.push({ url, body: init?.body ? JSON.parse(init.body as string) : undefined });
       if (url.includes("/v1/recall")) return Response.json({ project: "p", branch: "master", checkpoint: null, items, generated_at: 1, source: "do" });
+      if (url.includes("/v1/items?")) return Response.json({ items });
       return Response.json({ found: true }, { status: 202 });
     });
     const deps = { config: { baseUrl: "https://api.test", token: "tok" }, repo: { project: "p", branch: "master", root: "/repo" }, fetch: fetchImpl as unknown as typeof fetch };
     await expect(retractItems(["aaaa"], deps)).rejects.toThrow(/matches 2 items/);
-    await expect(retractItems(["cccc"], deps)).rejects.toThrow(/no item on master/);
+    await expect(retractItems(["cccc"], deps)).rejects.toThrow(/no item on master or any other branch/);
     expect(await retractItems(["aaaa1", "bbbb"], deps)).toEqual({ retracted: ["aaaa1111-x", "bbbb3333-z"] });
     expect(calls[0]?.url).toContain("fresh=1");
     expect(calls.filter((c) => c.url.endsWith("/v1/retract")).map((c) => c.body.id)).toEqual(["aaaa1111-x", "bbbb3333-z"]);

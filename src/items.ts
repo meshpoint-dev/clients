@@ -317,6 +317,9 @@ function receiptLine(i: WrittenItem): string {
   return `- ${shortId(i.id)} [${i.kind}] ${i.title}${i.refs.length > 0 ? ` (${i.refs.join(", ")}${pins(i.anchors)})` : ""}${i.check ? ` check ${i.check.glob}` : ""}`;
 }
 
+// Most items a project holds across branches that a retract will search for a prefix.
+const ALL_BRANCHES_ITEMS_MAX = 2000;
+
 // Resolves inject-style id prefixes against the branch's live items; ambiguous or unknown is an
 // error, never a guess.
 async function resolveIds(prefixes: readonly string[], deps: ItemDeps, client: MeshpointClient): Promise<string[]> {
@@ -390,15 +393,22 @@ export async function confirmItems(prefixes: readonly string[], deps: ItemDeps):
 
 // The inject shows the first ID_PREFIX_CHARS of each id, so a retract takes a prefix and resolves it
 // against the branch's live items; an ambiguous or unknown prefix is an error, never a guess.
+// A prefix the branch does not know is tried against every branch of the project: the stale-items
+// reminder can name an item written on a feature branch that has since merged, and the agent then
+// retracts it from the base branch.
 export async function retractItems(prefixes: readonly string[], deps: ItemDeps): Promise<{ retracted: string[] }> {
   if (prefixes.length === 0) throw new Error("retract needs at least one item id");
   const client = clientFor(deps);
   const retracted: string[] = [];
   const { items } = await client.recall({ budget: ALL_ITEMS_BUDGET, fresh: true });
+  const onBranch = new Set(items.map((i) => i.id));
+  const unknown = prefixes.filter((p) => !items.some((i) => i.id.startsWith(p)));
+  const everywhere = unknown.length > 0 ? (await client.listItems({ all: true, limit: ALL_BRANCHES_ITEMS_MAX })).items.filter((i) => !onBranch.has(i.id)) : [];
+  const pool = [...items, ...everywhere];
   // A personal item rides in every recall; its retraction goes to personal memory, not the branch.
   const mine = clientFor({ ...deps, repo: meContext(deps.repo.root) });
-  for (const id of resolveAgainst(prefixes, items, deps.repo.branch)) {
-    const target = items.find((i) => i.id === id)?.scope === "me" ? mine : client;
+  for (const id of resolveAgainst(prefixes, pool, unknown.length > 0 ? `${deps.repo.branch} or any other branch` : deps.repo.branch)) {
+    const target = pool.find((i) => i.id === id)?.scope === "me" ? mine : client;
     if ((await target.retract(id)).found) retracted.push(id);
   }
   return { retracted };
