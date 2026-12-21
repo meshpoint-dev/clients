@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.44.0
+## 1.44.1
 
 Conventions say why. The skill asks for the reason at the end of a convention's body, and the `items put` receipt names conventions whose body has no reason word ("because", "so that", "otherwise", ...) so the writer can rewrite them with `--supersedes`. Nothing is dropped: measured on 49 real conventions on 2026-12-21, 6% carried a reason word while many gave the reason without one, so the exports keep every rule (2026-12-21).
 

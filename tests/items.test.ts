@@ -366,6 +366,7 @@ describe("shortId", () => {
     const receipt = renderReceipt(out, { project: "p", branch: "master" });
     expect(receipt).toContain("[convention] Use rg");
     expect(receipt.split("\n").at(-1)).toBe(`No reason given: ${shortId("c0nv0001-x")}. A convention is followed when it says why; rewrite it with the reason and --supersedes <id>.`);
-    expect(renderReceipt({ ...out, unreasoned: undefined }, { project: "p", branch: "master" })).not.toContain("No reason");
+    const { unreasoned: _ignored, ...reasoned } = out;
+    expect(renderReceipt(reasoned, { project: "p", branch: "master" })).not.toContain("No reason");
   });
 });
