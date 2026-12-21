@@ -41,6 +41,25 @@ export function mcpSnippets(home = homedir(), platform: NodeJS.Platform = proces
     entry.replace(/^/gm, "  "),
     "",
     "The server finds the repository from its working directory; clients that start it elsewhere pass --cwd <repo> in args.",
+    "",
+    remoteSnippets(),
+  ].join("\n");
+}
+
+export const REMOTE_MCP_URL = "https://api.meshpoint.dev/mcp";
+
+// The hosted server for agents that run where no process of ours can: a service-account token in
+// the Authorization header, the repository and branch named in every tool call.
+export function remoteSnippets(): string {
+  return [
+    "Cloud agents (Claude Code on the web, Codex cloud, Copilot coding agent) reach the hosted server instead; it needs a",
+    "service-account token (console, Org page, Service accounts) in the Authorization header and takes the repository and",
+    `branch as tool arguments: ${REMOTE_MCP_URL}`,
+    "",
+    `  Claude Code:            claude mcp add --transport http meshpoint ${REMOTE_MCP_URL} --header "Authorization: Bearer $MESHPOINT_TOKEN"`,
+    `  .mcp.json:              {"mcpServers": {"meshpoint": {"type": "http", "url": "${REMOTE_MCP_URL}", "headers": {"Authorization": "Bearer \${MESHPOINT_TOKEN}"}}}}`,
+    `  Codex (config.toml):    [mcp_servers.meshpoint]  url = "${REMOTE_MCP_URL}"  bearer_token_env_var = "MESHPOINT_TOKEN"`,
+    `  Copilot coding agent:   {"mcpServers": {"meshpoint": {"type": "http", "url": "${REMOTE_MCP_URL}", "tools": ["*"], "headers": {"Authorization": "Bearer $COPILOT_MCP_MESHPOINT_TOKEN"}}}}`,
   ].join("\n");
 }
 

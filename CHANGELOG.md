@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.38.0
+
+`meshpoint connect mcp` prints how cloud agents reach the hosted MCP server at `https://api.meshpoint.dev/mcp` with a service-account token: Claude Code (`claude mcp add --transport http`, `.mcp.json`), Codex (`config.toml`), the Copilot coding agent (repository MCP configuration). The hosted server serves the same five tools; each takes the repository and branch (2026-12-21).
+
 ## 1.37.0
 
 Personal memory. `meshpoint items put --me` writes items about how you work (your style, your tools, your machine) to your own memory: they reach your session start in every repository and harness under **Yours**, and nobody else's. `items retract` takes their ids as usual. The skill tells the agent to put a correction about how you work there. The MCP `meshpoint_items_put` tool takes `me: true`. `meshpoint export me` writes them into `~/.claude/rules/meshpoint-me.md` and a marked block in `~/.codex/AGENTS.md`, each only where the harness directory exists, for sessions without the hook. Team exports never carry personal items. Needs @meshpoint/sdk 1.23.0 and a platform with the `_me` scope (2026-12-21).

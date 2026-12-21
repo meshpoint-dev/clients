@@ -4,7 +4,7 @@ import path from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Checkpoints } from "../src/checkpoints.js";
-import { connectMcp, installMcpEntry, MCP_ENTRY, removeMcpEntry } from "../src/mcp/connect.js";
+import { connectMcp, installMcpEntry, MCP_ENTRY, REMOTE_MCP_URL, remoteSnippets, removeMcpEntry } from "../src/mcp/connect.js";
 import { McpServer } from "../src/mcp/server.js";
 import { meshpointTools } from "../src/mcp/tools.js";
 import { Spool } from "../src/spool.js";
@@ -139,5 +139,16 @@ describe("connect mcp", () => {
     connectMcp({ remove: true, projectDir: dir });
     expect(JSON.parse(readFileSync(path.join(dir, ".mcp.json"), "utf8"))).toEqual({ mcpServers: { other: { command: "x" } } });
     expect(connectMcp({ remove: false })).toContain("claude_desktop_config.json");
+  });
+});
+
+describe("remote snippets", () => {
+  it("names the hosted server for each cloud client with the token in the Authorization header", () => {
+    const text = remoteSnippets();
+    expect(REMOTE_MCP_URL).toBe("https://api.meshpoint.dev/mcp");
+    expect(text).toContain(`claude mcp add --transport http meshpoint ${REMOTE_MCP_URL} --header "Authorization: Bearer $MESHPOINT_TOKEN"`);
+    expect(text).toContain('bearer_token_env_var = "MESHPOINT_TOKEN"');
+    expect(text).toContain('"Authorization": "Bearer $COPILOT_MCP_MESHPOINT_TOKEN"');
+    expect(connectMcp({ remove: false })).toContain(REMOTE_MCP_URL);
   });
 });
