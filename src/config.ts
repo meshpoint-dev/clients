@@ -15,6 +15,66 @@ export interface Config {
   user?: string;
   email?: string;
   agent?: string;
+  // How much the hooks say in the user's view; absent means quiet. A project file overrides it.
+  verbosity?: Verbosity;
+}
+
+// quiet: nudges never show in the user's view and the agent says nothing about a checkpoint.
+// normal: the agent may add one line after a checkpoint. Neither blocks the harness's Stop.
+export type Verbosity = "quiet" | "normal";
+export const VERBOSITIES: readonly Verbosity[] = ["quiet", "normal"];
+export const DEFAULT_VERBOSITY: Verbosity = "quiet";
+// Committed per-repository settings, next to the other dotfiles at the checkout root.
+export const PROJECT_SETTINGS_FILE = ".meshpoint.json";
+
+export interface ProjectSettings {
+  verbosity?: Verbosity;
+}
+
+export function isVerbosity(v: unknown): v is Verbosity {
+  return typeof v === "string" && (VERBOSITIES as readonly string[]).includes(v);
+}
+
+export function projectSettingsPath(root: string): string {
+  return path.join(root, PROJECT_SETTINGS_FILE);
+}
+
+export function readProjectSettings(root: string): ProjectSettings {
+  try {
+    const raw = JSON.parse(readFileSync(projectSettingsPath(root), "utf8")) as Record<string, unknown>;
+    return isVerbosity(raw.verbosity) ? { verbosity: raw.verbosity } : {};
+  } catch {
+    return {};
+  }
+}
+
+// Rewrites only the keys given; unknown keys already in the file are kept as they are.
+export function writeProjectSettings(root: string, patch: ProjectSettings): string {
+  const file = projectSettingsPath(root);
+  let current: Record<string, unknown> = {};
+  try {
+    const parsed = JSON.parse(readFileSync(file, "utf8")) as unknown;
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) current = parsed as Record<string, unknown>;
+  } catch {
+    current = {};
+  }
+  writeFileSync(file, `${JSON.stringify({ ...current, ...patch }, null, 2)}\n`);
+  return file;
+}
+
+export interface ResolvedVerbosity {
+  value: Verbosity;
+  // Where the value came from: the project file, the user's config file, or the default.
+  source: "project" | "user" | "default";
+}
+
+// The project file wins over the user's config, which wins over the default: a team's choice
+// holds in its repository whatever one member prefers elsewhere.
+export function resolveVerbosity(root: string | null, config: Pick<Config, "verbosity"> | null): ResolvedVerbosity {
+  const project = root ? readProjectSettings(root).verbosity : undefined;
+  if (project) return { value: project, source: "project" };
+  if (config?.verbosity && isVerbosity(config.verbosity)) return { value: config.verbosity, source: "user" };
+  return { value: DEFAULT_VERBOSITY, source: "default" };
 }
 
 export type Environment = Readonly<Record<string, string | undefined>>;

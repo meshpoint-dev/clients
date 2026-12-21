@@ -172,6 +172,8 @@ describe("antigravity tap", () => {
 
   it("keeps the agent going once when a checkpoint is due", async () => {
     const d = deps({ readTranscript: () => replies(CHECKPOINT_TURNS) });
+    // One Stop is one reply; the twentieth makes the checkpoint due.
+    for (let i = 0; i < CHECKPOINT_TURNS - 1; i += 1) expect(await runAntigravityTap(payload("Stop", { fullyIdle: true }), d)).toBe('{"decision":"stop"}');
     const out = JSON.parse(await runAntigravityTap(payload("Stop", { fullyIdle: true }), d));
     expect(out.decision).toBe("continue");
     expect(out.reason).toContain("meshpoint");

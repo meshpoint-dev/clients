@@ -4,9 +4,13 @@ import type { TranscriptEntry } from "./claude-code/transcript.js";
 import { detectCorrections } from "./corrections.js";
 
 // A checkpoint is the agent writing items for a project branch. Its time is recorded here so the
-// Stop hook can tell how much of the session has gone unrecorded. Nudges are recorded per harness
-// session so an ignored nudge is not repeated on every Stop.
+// hooks can tell how much of the session has gone unrecorded. Nudges are recorded per harness
+// session so an ignored nudge is not repeated on every prompt. Replies are recorded per session
+// as the harness reports them (one Stop, one reply), not read from the transcript, where every
+// tool call is its own assistant record and one long turn would look like dozens of replies.
 export const CHECKPOINT_TURNS = 20;
+// Reply times kept per session; older ones can never matter once this many are newer.
+const REPLIES_KEPT = 200;
 export const CHECKPOINT_CHARS = 60_000;
 // Corrections the user typed since the last checkpoint or nudge that make one due on their own.
 export const CHECKPOINT_CORRECTIONS = 2;
@@ -18,7 +22,7 @@ function safe(name: string): string {
 export class Checkpoints {
   constructor(private readonly dir: string) {}
 
-  private file(kind: "checkpoints" | "nudges", name: string): string {
+  private file(kind: "checkpoints" | "nudges" | "replies", name: string): string {
     return path.join(this.dir, kind, `${safe(name)}.json`);
   }
 
@@ -52,16 +56,36 @@ export class Checkpoints {
     this.writeAt(this.file("nudges", session), at);
   }
 
+  private replies(session: string): number[] {
+    try {
+      const v = (JSON.parse(readFileSync(this.file("replies", session), "utf8")) as { at?: unknown }).at;
+      return Array.isArray(v) ? v.filter((x): x is number => typeof x === "number") : [];
+    } catch {
+      return [];
+    }
+  }
+
+  // One reply of the agent, as the harness reported it (Claude Code's Stop, pi's agent_end, ...).
+  markReply(session: string, at: number): void {
+    const file = this.file("replies", session);
+    const kept = [...this.replies(session), at].slice(-REPLIES_KEPT);
+    mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+    writeFileSync(file, `${JSON.stringify({ at: kept })}\n`, { mode: 0o600 });
+  }
+
+  repliesSince(session: string, since: number): number {
+    return this.replies(session).filter((at) => at > since).length;
+  }
+
   // Due when the assistant has produced enough since the later of the last checkpoint and the
   // last nudge (CHECKPOINT_TURNS replies or CHECKPOINT_CHARS of text), or when the user corrected
   // it CHECKPOINT_CORRECTIONS times in that span: the mistake is written down while it is fresh.
   due(session: string, project: string, branch: string, entries: readonly TranscriptEntry[]): { turns: number; chars: number; corrections: number } | null {
     const since = Math.max(this.lastCheckpoint(project, branch), this.lastNudge(session));
-    let turns = 0;
+    const turns = this.repliesSince(session, since);
     let chars = 0;
     for (const e of entries) {
       if (e.role !== "assistant" || e.at <= since) continue;
-      turns += 1;
       chars += e.text.length;
     }
     const corrections = detectCorrections(entries, since).length;

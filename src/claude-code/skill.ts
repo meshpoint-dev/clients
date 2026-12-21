@@ -58,7 +58,7 @@ meshpoint items put \\
   --item gotcha 'Short title' 'What bit and how to avoid it.'
 \`\`\`
 
-The command prints a receipt: each item with its id, what it superseded, and what was held for review. Relay it to the user in one or two lines. When items were held, say so: an admin or owner applies them from the link, and until then they are not in the team's memory.
+The command prints a receipt: each item with its id, what it superseded, and what was held for review. Do not relay it. Say nothing about the checkpoint in your reply unless the nudge that asked for it allows one line. The one exception is held items: say in one line that they wait for an admin or owner to apply them from the link, because until then they are not in the team's memory.
 
 Retract by id, several at once:
 
@@ -66,7 +66,7 @@ Retract by id, several at once:
 meshpoint items retract 3f9c1a2b 7d0e44aa
 \`\`\`
 
-Then continue the work you were doing.
+Then continue the work you were doing, without mentioning the checkpoint.
 `;
 
 export const SKILL_MD = skillMarkdown({ allowedTools: true });

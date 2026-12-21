@@ -210,7 +210,8 @@ export function createOpencodeHooks(deps: OpencodeHookDeps): OpencodeHooks {
       s.paths = [];
       if (!text && paths.length === 0) return;
       const last = s.entries.at(-1);
-      if (last && s.lastMessage === input.messageID) {
+      const samePart = Boolean(last && s.lastMessage === input.messageID);
+      if (last && samePart) {
         last.text = [last.text, text].filter(Boolean).join("\n\n");
         last.paths = [...new Set([...last.paths, ...paths])];
         last.at = now();
@@ -218,7 +219,7 @@ export function createOpencodeHooks(deps: OpencodeHookDeps): OpencodeHooks {
         s.entries.push({ role: "assistant", text, paths, at: now() });
         s.lastMessage = input.messageID;
       }
-      await enqueue(s, (tap) => tap.assistant(text, paths));
+      await enqueue(s, (tap) => tap.assistant(text, paths, { reply: !samePart }));
     },
 
     "tool.execute.after": async (input, output) => {

@@ -151,6 +151,8 @@ describe("cursor tap", () => {
 
   it("nudges through followup_message once enough replies pile up, only on completed stops, and not twice", async () => {
     const d = deps({ readTranscript: () => replies(CHECKPOINT_TURNS) });
+    // One afterAgentResponse is one reply; the transcript's record count does not matter.
+    for (let i = 0; i < CHECKPOINT_TURNS; i += 1) await runCursorTap(payload("afterAgentResponse", { text: "Added." }), d);
     expect(await runCursorTap(payload("stop", { status: "aborted", loop_count: 0 }), d)).toBe("{}");
     const out = JSON.parse(await runCursorTap(payload("stop", { status: "completed", loop_count: 0 }), d));
     expect(Object.keys(out)).toEqual(["followup_message"]);

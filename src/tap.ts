@@ -6,7 +6,7 @@ import { CHECKPOINT_CHARS, CHECKPOINT_TURNS, type Checkpoints } from "./checkpoi
 import { SKILL_NAME } from "./claude-code/skill.js";
 import { detectCorrections, isCorrection, renderCorrections } from "./corrections.js";
 import type { TranscriptEntry } from "./claude-code/transcript.js";
-import type { Config, RepoContext } from "./config.js";
+import { resolveVerbosity, type Config, type RepoContext, type Verbosity } from "./config.js";
 import type { Health } from "./health.js";
 import { budgetLine, detailsOf, instructionFiles, instructionTokens, itemsForFile, PRECEDENCE_LINE, renderEditNotice, renderImportNudge, staleForFile, type SessionCache } from "./context.js";
 import { shortId } from "./items.js";
@@ -65,6 +65,9 @@ export interface TapCoreDeps {
   packages?: () => string[];
   // The harness the hooks run in, for the health counts.
   harness?: string;
+  // What the nudge lets the agent say about a checkpoint. Absent: resolved from the project file,
+  // then the user's config, then quiet.
+  verbosity?: Verbosity;
 }
 
 // The hook events the health counts know, independent of a harness's own event names.
@@ -232,7 +235,10 @@ export class Tap {
     });
   }
 
-  async assistant(text: string, paths: string[] = []): Promise<void> {
+  // One piece of the agent's reply. Counts as a reply toward the next checkpoint unless the harness
+  // says it is a later part of a reply already counted (`reply: false`).
+  async assistant(text: string, paths: string[] = [], opts: { reply?: boolean } = {}): Promise<void> {
+    if (opts.reply !== false) this.deps.checkpoints.markReply(this.deps.session, this.now());
     await this.timed("reply", async () => {
       if (text || paths.length > 0) this.spoolTurn(`[assistant] ${text}`, paths);
       this.deps.touched?.append(this.repo.project, this.repo.branch, this.relativeAll(paths), this.now());
@@ -255,7 +261,13 @@ export class Tap {
     const since = this.deps.checkpoints.lastCheckpoint(this.repo.project, this.repo.branch);
     const corrections = renderCorrections(detectCorrections(entries, since), (p) => this.relative(p));
     const why = due.turns >= CHECKPOINT_TURNS || due.chars >= CHECKPOINT_CHARS ? `${due.turns} replies since the last one` : `${due.corrections} corrections since the last one`;
-    return `${NUDGE_PREFIX} (${why}). ${corrections ? `${corrections} ` : ""}${stale ? `${stale} ` : ""}Run the ${SKILL_NAME} skill now, then continue.`;
+    return `${NUDGE_PREFIX} (${why}). ${corrections ? `${corrections} ` : ""}${stale ? `${stale} ` : ""}Run the ${SKILL_NAME} skill now, then continue. ${this.quietLine()}`;
+  }
+
+  // The last sentence of a nudge: what the agent may say about the checkpoint in its reply.
+  private quietLine(): string {
+    const v = this.deps.verbosity ?? resolveVerbosity(this.repo.root, this.deps.config).value;
+    return v === "normal" ? "Your reply may give one line on the checkpoint: how many items you wrote, nothing more." : "Say nothing about the checkpoint in your reply.";
   }
 
   private staleLine(): string {

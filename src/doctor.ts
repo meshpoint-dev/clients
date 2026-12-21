@@ -2,7 +2,7 @@
 // ok, fail or info; the command exits 1 only on a fail. Agents run this after connecting.
 import { accessSync, constants, mkdirSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
-import { configPath, loadConfig, repoContext, spoolDir, stateDir, type Config, type Environment } from "./config.js";
+import { configPath, loadConfig, PROJECT_SETTINGS_FILE, repoContext, resolveVerbosity, spoolDir, stateDir, type Config, type Environment } from "./config.js";
 import { Health, type EventHealth } from "./health.js";
 import { api, ApiError, freshConfig } from "./control.js";
 import { detectHarnesses, type HarnessStatus } from "./detect.js";
@@ -88,6 +88,8 @@ export async function runDoctor(opts: DoctorOptions = {}): Promise<DoctorReport>
   const repo = repoContext(cwd);
   if (repo) checks.push({ id: "repo", status: "ok", detail: `${repo.project} on ${repo.branch}` });
   else checks.push({ id: "repo", status: "fail", detail: `${cwd} is not inside a git repo with an origin remote` });
+  const verbosity = resolveVerbosity(repo?.root ?? null, config);
+  checks.push({ id: "verbosity", status: "ok", detail: `${verbosity.value} (${verbosity.source === "project" ? PROJECT_SETTINGS_FILE : verbosity.source === "user" ? configPath(env, home) : "default"}); nudges ride on the next prompt, never a blocked Stop` });
 
   const userScope = detectHarnesses({ env, home });
   const projectScope = repo ? detectHarnesses({ env, home, projectDir: repo.root }) : [];

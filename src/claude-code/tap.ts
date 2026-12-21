@@ -1,7 +1,7 @@
 import type { Checkpoints } from "../checkpoints.js";
 import { renderBlock, type Violation } from "../checks.js";
 import { patchFilePaths } from "../codex/transcript.js";
-import type { Config, RepoContext } from "../config.js";
+import type { Config, RepoContext, Verbosity } from "../config.js";
 import type { Health } from "../health.js";
 import type { SessionCache } from "../context.js";
 import type { Spool } from "../spool.js";
@@ -87,11 +87,18 @@ export interface TapDeps {
   // Hook health counts and the harness they are filed under.
   health?: Health;
   harness?: string;
+  // Overrides the project file and user config; tests and in-process callers.
+  verbosity?: Verbosity;
 }
 
 // One hook event in, one JSON answer out. Claude Code and Codex share the hook protocol (event
-// names, payload fields, additionalContext, Stop block), so one wrapper serves both. The Tap
-// swallows mesh failures; this layer only speaks the hook protocol.
+// names, payload fields, additionalContext), so one wrapper serves both. The Tap swallows mesh
+// failures; this layer only speaks the hook protocol.
+//
+// Nothing here blocks a Stop. Claude Code shows every Stop block as "Stop hook reported a
+// problem" with the reason under it, so a routine nudge read as an error in every session. A due
+// checkpoint instead rides as additionalContext on the next UserPromptSubmit, which the user does
+// not see, and on the session start that follows a compaction.
 export async function runClaudeCodeTap(payload: HookPayload, deps: TapDeps): Promise<string> {
   const event = payload.hook_event_name ?? "";
   const empty = "{}";
@@ -112,6 +119,7 @@ export async function runClaudeCodeTap(payload: HookPayload, deps: TapDeps): Pro
     ...(deps.local ? { local: deps.local(repo.root) } : {}),
     ...(deps.health ? { health: deps.health } : {}),
     ...(deps.harness ? { harness: deps.harness } : {}),
+    ...(deps.verbosity ? { verbosity: deps.verbosity } : {}),
   });
 
   const transcript = (): TranscriptEntry[] => {
@@ -130,12 +138,18 @@ export async function runClaudeCodeTap(payload: HookPayload, deps: TapDeps): Pro
     case "SubagentStart": {
       // After a compaction the items come back, and so do the session's own files, commands and
       // corrections, which the summary keeps worst.
-      const text = [await tap.start(), ...(event === "SessionStart" && payload.source === "compact" ? [tap.recovery(transcript())] : [])].filter(Boolean).join("\n\n");
+      const compact = event === "SessionStart" && payload.source === "compact";
+      const entries = compact ? transcript() : [];
+      const text = [await tap.start(), ...(compact ? [tap.recovery(entries), tap.nudge(entries)] : [])].filter(Boolean).join("\n\n");
       return text ? JSON.stringify({ hookSpecificOutput: { hookEventName: event, additionalContext: text } }) : "{}";
     }
-    case "UserPromptSubmit":
+    case "UserPromptSubmit": {
       await tap.user(payload.prompt ?? "");
-      return "{}";
+      // The nudge answers the replies already given, so the agent writes its items as the first
+      // thing of this turn. The transcript may still lack this prompt; nothing here needs it.
+      const nudge = tap.nudge(transcript());
+      return nudge ? JSON.stringify({ hookSpecificOutput: { hookEventName: event, additionalContext: nudge } }) : "{}";
+    }
     case "PreToolUse":
     case "PostToolUse": {
       const notices: string[] = [];
@@ -157,10 +171,7 @@ export async function runClaudeCodeTap(payload: HookPayload, deps: TapDeps): Pro
       const entries = transcript();
       const turn = lastAssistantTurn(entries);
       await tap.assistant(turn?.text ?? "", turn?.paths ?? []);
-      // A due checkpoint keeps the turn going so the agent writes its items now. stop_hook_active
-      // means this Stop is already a continuation; never nudge twice in a row.
-      const reason = payload.stop_hook_active ? null : tap.nudge(entries);
-      return reason ? JSON.stringify({ decision: "block", reason }) : "{}";
+      return "{}";
     }
     case "PreCompact":
     case "SessionEnd":

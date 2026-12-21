@@ -19,6 +19,8 @@ let clock: number;
 let failCapture: boolean;
 
 const stamp = (offsetMs: number) => new Date(clock + offsetMs).toISOString();
+// The last sentence of every nudge at the default verbosity.
+const QUIET = " Say nothing about the checkpoint in your reply.";
 const replies = (n: number) =>
   Array.from({ length: n }, (_, i) =>
     [
@@ -295,9 +297,10 @@ describe("claude code tap", () => {
     const d = deps({ cache });
     const stale = { id: "x1aaaaaa", kind: "fact", title: "Old helper", body: "x", branch: "master", created_at: 1, confirmations: 0, retracted: 0, provenance: "", refs: ["src/a.ts"], paths: [], commit_sha: "", state: "ok", verified_at: 0, stale_count: 0, key: "", superseded_by: "", confirmed_at: 0 } as const;
     cache.saveRecall("s1", { project: "github.com--acme--web", branch: "master", items: [stale as never], verdicts: { x1aaaaaa: "stale" }, notes: { x1aaaaaa: "quoted `oldHelper` no longer in src/a.ts" }, at: clock });
-    const out = await runClaudeCodeTap(payload("Stop"), d);
-    expect(out).toContain("Meshpoint: 1 item looks stale in this checkout: x1aaaaaa Old helper (quoted `oldHelper` no longer in src/a.ts). Retract each with `meshpoint items retract <id>`, write the corrected item with `--supersedes <id>`, or confirm one that still holds with `meshpoint items confirm <id>`. Fix them, then continue.");
     expect(await runClaudeCodeTap(payload("Stop"), d)).toBe("{}");
+    const out = JSON.parse(await runClaudeCodeTap(payload("UserPromptSubmit", { prompt: "next" }), d));
+    expect(out.hookSpecificOutput.additionalContext).toBe("Meshpoint: 1 item looks stale in this checkout: x1aaaaaa Old helper (quoted `oldHelper` no longer in src/a.ts). Retract each with `meshpoint items retract <id>`, write the corrected item with `--supersedes <id>`, or confirm one that still holds with `meshpoint items confirm <id>`. Fix them, then continue.");
+    expect(await runClaudeCodeTap(payload("UserPromptSubmit", { prompt: "again" }), d)).toBe("{}");
   });
 
   it("spools prompt and reply turns and sends them once the spool is 60s old", async () => {
@@ -395,14 +398,33 @@ describe("claude code tap", () => {
     expect(calls).toHaveLength(0);
   });
 
-  it("nudges a checkpoint once enough replies pile up, then not again until the next pile", async () => {
-    const d = deps({ readTranscript: () => replies(CHECKPOINT_TURNS) });
-    const out = JSON.parse(await runClaudeCodeTap(payload("Stop"), d));
-    expect(out.decision).toBe("block");
-    expect(out.reason).toContain("meshpoint");
-    // The continuation Stop and every Stop after it pass until the counter refills.
-    expect(await runClaudeCodeTap(payload("Stop", { stop_hook_active: true }), d)).toBe("{}");
+  it("nudges a checkpoint on the prompt after enough replies, never by blocking a Stop, then not again until the next pile", async () => {
+    // One Stop is one reply, however many tool calls the transcript holds for it.
+    const d = deps({ readTranscript: () => replies(CHECKPOINT_TURNS * 3) });
+    for (let i = 0; i < CHECKPOINT_TURNS - 1; i += 1) {
+      expect(await runClaudeCodeTap(payload("Stop"), d)).toBe("{}");
+      clock += 1000;
+    }
+    expect(await runClaudeCodeTap(payload("UserPromptSubmit", { prompt: "more" }), d)).toBe("{}");
     expect(await runClaudeCodeTap(payload("Stop"), d)).toBe("{}");
+    const out = JSON.parse(await runClaudeCodeTap(payload("UserPromptSubmit", { prompt: "and more" }), d));
+    expect(out).not.toHaveProperty("decision");
+    expect(out.hookSpecificOutput.hookEventName).toBe("UserPromptSubmit");
+    expect(out.hookSpecificOutput.additionalContext).toBe(`Meshpoint checkpoint due (${CHECKPOINT_TURNS} replies since the last one). Run the meshpoint skill now, then continue.${QUIET}`);
+    // The next prompts pass until the counter refills.
+    expect(await runClaudeCodeTap(payload("UserPromptSubmit", { prompt: "go on" }), d)).toBe("{}");
+    expect(await runClaudeCodeTap(payload("Stop"), d)).toBe("{}");
+    expect(await runClaudeCodeTap(payload("UserPromptSubmit", { prompt: "go on" }), d)).toBe("{}");
+  });
+
+  it("carries a due checkpoint in the session start after a compaction, and lets normal verbosity add one line", async () => {
+    const d = deps({ readTranscript: () => replies(2), verbosity: "normal" });
+    for (let i = 0; i < CHECKPOINT_TURNS; i += 1) await runClaudeCodeTap(payload("Stop"), d);
+    const out = JSON.parse(await runClaudeCodeTap(payload("SessionStart", { source: "compact" }), d));
+    const text = out.hookSpecificOutput.additionalContext as string;
+    expect(text).toContain("## Team knowledge");
+    expect(text.endsWith(`Meshpoint checkpoint due (${CHECKPOINT_TURNS} replies since the last one). Run the meshpoint skill now, then continue. Your reply may give one line on the checkpoint: how many items you wrote, nothing more.`)).toBe(true);
+    expect(await runClaudeCodeTap(payload("UserPromptSubmit", { prompt: "hi" }), d)).toBe("{}");
   });
 
   it("quotes the corrections typed since the last checkpoint in the nudge and counts each as a health run", async () => {
@@ -416,17 +438,19 @@ describe("claude code tap", () => {
       message: { content: [{ type: "text", text: "Switching." }, { type: "tool_use", input: { file_path: "/repo/scripts/a.sh" } }] },
     });
     const d = deps({ health, harness: "claude-code", readTranscript: () => lines.join("\n") });
-    const out = JSON.parse(await runClaudeCodeTap(payload("Stop"), d));
-    expect(out.reason).toBe(
-      'Meshpoint checkpoint due (20 replies since the last one). 1 correction since the last checkpoint: "no, use rg not grep" (scripts/a.sh). Write what the user meant as a convention or gotcha with the file, so no one has to say it again. Run the meshpoint skill now, then continue.',
+    for (let i = 0; i < CHECKPOINT_TURNS; i += 1) await runClaudeCodeTap(payload("Stop"), d);
+    const out = JSON.parse(await runClaudeCodeTap(payload("UserPromptSubmit", { prompt: "ok" }), d));
+    expect(out.hookSpecificOutput.additionalContext).toBe(
+      `Meshpoint checkpoint due (20 replies since the last one). 1 correction since the last checkpoint: "no, use rg not grep" (scripts/a.sh). Write what the user meant as a convention or gotcha with the file, so no one has to say it again. Run the meshpoint skill now, then continue.${QUIET}`,
     );
     expect(health.recent("github.com--acme--web", clock).find((e) => e.event === "correction")).toEqual({ event: "correction", fired: 1, failed: 0, ms: 0 });
     // A checkpoint written after the correction leaves it out of the next nudge.
     d.checkpoints.markCheckpoint("github.com--acme--web", "master", clock - 100);
     clock += 30_000;
     const again = deps({ health, harness: "claude-code", readTranscript: () => `${lines.join("\n")}\n${replies(CHECKPOINT_TURNS)}`, checkpoints: d.checkpoints });
-    const next = JSON.parse(await runClaudeCodeTap(payload("Stop", { session_id: "s2" }), again));
-    expect(next.reason).not.toContain("correction");
+    for (let i = 0; i < CHECKPOINT_TURNS; i += 1) await runClaudeCodeTap(payload("Stop", { session_id: "s2" }), again);
+    const next = JSON.parse(await runClaudeCodeTap(payload("UserPromptSubmit", { session_id: "s2", prompt: "ok" }), again));
+    expect(next.hookSpecificOutput.additionalContext).not.toContain("correction");
   });
 
   it("makes a checkpoint due after two corrections, long before the reply count would", async () => {
@@ -435,24 +459,26 @@ describe("claude code tap", () => {
     lines[6] = JSON.stringify({ type: "user", timestamp: stamp(-1000), message: { content: "wrong, the script runs on CI" } });
     const health = new Health(dir);
     const d = deps({ health, harness: "claude-code", readTranscript: () => lines.join("\n") });
-    const out = JSON.parse(await runClaudeCodeTap(payload("Stop"), d));
-    expect(out.decision).toBe("block");
-    expect(out.reason).toBe(
-      'Meshpoint checkpoint due (2 corrections since the last one). 2 corrections since the last checkpoint: "no, use rg not grep" · "wrong, the script runs on CI". Write what the user meant as a convention or gotcha with the file, so no one has to say it again. Run the meshpoint skill now, then continue.',
+    expect(await runClaudeCodeTap(payload("Stop"), d)).toBe("{}");
+    const out = JSON.parse(await runClaudeCodeTap(payload("UserPromptSubmit", { prompt: "ok" }), d));
+    expect(out.hookSpecificOutput.additionalContext).toBe(
+      `Meshpoint checkpoint due (2 corrections since the last one). 2 corrections since the last checkpoint: "no, use rg not grep" · "wrong, the script runs on CI". Write what the user meant as a convention or gotcha with the file, so no one has to say it again. Run the meshpoint skill now, then continue.${QUIET}`,
     );
     // One correction, or the same two after the nudge, is not enough.
-    expect(await runClaudeCodeTap(payload("Stop", { stop_hook_active: true }), d)).toBe("{}");
     expect(await runClaudeCodeTap(payload("Stop"), d)).toBe("{}");
+    expect(await runClaudeCodeTap(payload("UserPromptSubmit", { prompt: "ok" }), d)).toBe("{}");
     const one = replies(4).split("\n");
     one[2] = JSON.stringify({ type: "user", timestamp: stamp(-3000), message: { content: "no, use rg not grep" } });
-    expect(await runClaudeCodeTap(payload("Stop", { session_id: "s3" }), deps({ harness: "claude-code", readTranscript: () => one.join("\n") }))).toBe("{}");
+    expect(await runClaudeCodeTap(payload("UserPromptSubmit", { session_id: "s3", prompt: "ok" }), deps({ harness: "claude-code", readTranscript: () => one.join("\n") }))).toBe("{}");
   });
 
   it("counts replies only after the branch's last checkpoint", async () => {
     const d = deps({ readTranscript: () => replies(CHECKPOINT_TURNS + 5) });
+    for (let i = 0; i < CHECKPOINT_TURNS + 5; i += 1) await runClaudeCodeTap(payload("Stop"), d);
+    clock += 1000;
     d.checkpoints.markCheckpoint("github.com--acme--web", "master", clock - 1);
-    expect(await runClaudeCodeTap(payload("Stop"), d)).toBe("{}");
+    expect(await runClaudeCodeTap(payload("UserPromptSubmit", { prompt: "ok" }), d)).toBe("{}");
     d.checkpoints.markCheckpoint("github.com--acme--web", "master", clock - 60_000);
-    expect(JSON.parse(await runClaudeCodeTap(payload("Stop"), d)).decision).toBe("block");
+    expect(JSON.parse(await runClaudeCodeTap(payload("UserPromptSubmit", { prompt: "ok" }), d)).hookSpecificOutput.additionalContext).toContain("Meshpoint checkpoint due");
   });
 });

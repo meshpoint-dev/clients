@@ -18,7 +18,7 @@ import { ReplyLog, runOpenclawTap, type OpenclawEvent } from "./openclaw/tap.js"
 import { connectPi } from "./pi/connect.js";
 import { defaultBranch, gateBlockingChecks, listFiles, renderCheck, renderGate, runCheck } from "./check.js";
 import { Checkpoints } from "./checkpoints.js";
-import { configPath, deleteConfig, loadConfig, repoContext, saveConfig, spoolDir, stateDir, type Config } from "./config.js";
+import { configPath, deleteConfig, isVerbosity, loadConfig, PROJECT_SETTINGS_FILE, repoContext, resolveVerbosity, saveConfig, spoolDir, stateDir, VERBOSITIES, writeProjectSettings, type Config } from "./config.js";
 import { SessionCache } from "./context.js";
 import { localChecks, Tap } from "./tap.js";
 import { Touched } from "./touched.js";
@@ -73,6 +73,11 @@ const USAGE = `meshpoint <command>
   logout                                   end the session and delete the stored tokens
   whoami                                   account, org and role for the stored token
   status                                   show config and the project for the current directory
+  config get verbosity                     the effective hook verbosity and where it comes from
+  config set verbosity <quiet|normal>      write ${PROJECT_SETTINGS_FILE} at the repository root (commit it;
+                                           it wins over the user config); --user writes the login
+                                           config instead. quiet (default): the agent says nothing
+                                           about a checkpoint; normal: one line. No level blocks a Stop
   --version                                print the installed version
   doctor [--json] [--hooks]                check login, repo, connected harnesses, last capture, spool;
                                            exits 1 when something is wrong. --hooks also sends one
@@ -341,6 +346,27 @@ async function main(argv: string[]): Promise<number> {
       const config = loadConfig();
       const repo = repoContext(process.cwd());
       console.log(JSON.stringify({ config: config ? { baseUrl: config.baseUrl, token: "set" } : null, repo }, null, 2));
+      return 0;
+    }
+    case "config": {
+      const [action, key, value] = rest;
+      if (key !== "verbosity") throw new Error("config knows one key: verbosity");
+      const repo = repoContext(process.cwd());
+      if (action === "get") {
+        const got = resolveVerbosity(repo?.root ?? null, loadConfig());
+        console.log(`${got.value} (${got.source === "project" ? (repo ? path.join(repo.root, PROJECT_SETTINGS_FILE) : PROJECT_SETTINGS_FILE) : got.source === "user" ? configPath() : "default"})`);
+        return 0;
+      }
+      if (action !== "set") throw new Error("config takes get or set");
+      if (!isVerbosity(value)) throw new Error(`verbosity is one of: ${VERBOSITIES.join(", ")}`);
+      if (rest.includes("--user")) {
+        const config = loadConfig();
+        if (!config) throw new Error(`not logged in; run meshpoint login first or set verbosity in ${PROJECT_SETTINGS_FILE}`);
+        console.log(`verbosity ${value} written to ${saveConfig({ ...config, verbosity: value })}`);
+        return 0;
+      }
+      if (!repo) throw new Error("not inside a git repository with an origin remote; use --user for the login config");
+      console.log(`verbosity ${value} written to ${writeProjectSettings(repo.root, { verbosity: value })}; commit it so the team shares it`);
       return 0;
     }
     case "doctor": {
