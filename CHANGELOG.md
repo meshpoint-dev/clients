@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.43.0
+
+Fleet rollout. `meshpoint fleet claude-code` prints the hooks block for Claude Code managed settings (the `connect claude-code` entries, each running `meshpoint tap claude-code --if-project-file`); `fleet skill` prints the checkpoint skill for the managed skills directory; `fleet kiro --dir <power dir>` writes a Kiro power (`plugin.json`, `hooks.json`, the skill) whose hooks run the new `meshpoint tap kiro` adapter, which answers in the Agent Plugins shape (`additional_context`, `decision`). With `--if-project-file` any `tap` answers nothing in a checkout whose root has no `.meshpoint.json`, so fleet-wide hooks stay project-scoped and a repository opts in by committing that file (2026-12-21).
+
 ## 1.42.0
 
 `items retract` resolves an id prefix the current branch does not know against every branch of the project (`@meshpoint/sdk` 1.25.0 `listItems({ all: true })`, platform `GET /v1/items?all=1`), so an item the stale-items reminder names from a merged feature branch can be retracted from the base branch. A prefix the branch knows never triggers the wider lookup (2026-12-21).

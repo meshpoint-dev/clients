@@ -18,6 +18,8 @@ import { ReplyLog, runOpenclawTap, type OpenclawEvent } from "./openclaw/tap.js"
 import { connectPi } from "./pi/connect.js";
 import { defaultBranch, gateBlockingChecks, listFiles, renderCheck, renderGate, runCheck } from "./check.js";
 import { Checkpoints } from "./checkpoints.js";
+import { fleetSkill, IF_PROJECT_FILE_FLAG, managedClaudeCodeSettings, onlyMarkedRepos, writeKiroPower } from "./fleet.js";
+import { runKiroTap } from "./kiro/tap.js";
 import { configPath, deleteConfig, isVerbosity, loadConfig, PROJECT_SETTINGS_FILE, repoContext, resolveVerbosity, saveConfig, spoolDir, stateDir, VERBOSITIES, writeProjectSettings, type Config } from "./config.js";
 import { SessionCache } from "./context.js";
 import { localChecks, Tap } from "./tap.js";
@@ -73,6 +75,12 @@ const USAGE = `meshpoint <command>
   logout                                   end the session and delete the stored tokens
   whoami                                   account, org and role for the stored token
   status                                   show config and the project for the current directory
+  fleet claude-code                        print the hooks block for Claude Code managed settings:
+                                           the connect entries with ${IF_PROJECT_FILE_FLAG}, so the fleet-wide
+                                           hooks run only in repositories that commit ${PROJECT_SETTINGS_FILE}
+  fleet skill                              print the checkpoint skill for the managed skills directory
+  fleet kiro --dir <power dir>             write a Kiro power (plugin.json, hooks.json, the skill) whose
+                                           hooks run meshpoint tap kiro ${IF_PROJECT_FILE_FLAG}
   config get verbosity                     the effective hook verbosity and where it comes from
   config set verbosity <quiet|normal>      write ${PROJECT_SETTINGS_FILE} at the repository root (commit it;
                                            it wins over the user config); --user writes the login
@@ -192,7 +200,7 @@ ${IMPORT_USAGE}  tap claude-code | codex | cursor | antigravity [<event>] | open
 `;
 
 
-const TAP_HARNESSES = new Set(["claude-code", "codex", "cursor", "antigravity", "openclaw"]);
+const TAP_HARNESSES = new Set(["claude-code", "codex", "cursor", "antigravity", "openclaw", "kiro"]);
 
 function flag(args: string[], name: string): string | undefined {
   const i = args.indexOf(name);
@@ -346,6 +354,16 @@ async function main(argv: string[]): Promise<number> {
       const config = loadConfig();
       const repo = repoContext(process.cwd());
       console.log(JSON.stringify({ config: config ? { baseUrl: config.baseUrl, token: "set" } : null, repo }, null, 2));
+      return 0;
+    }
+    case "fleet": {
+      if (rest[0] === "claude-code") console.log(JSON.stringify(managedClaudeCodeSettings(), null, 2));
+      else if (rest[0] === "skill") process.stdout.write(fleetSkill());
+      else if (rest[0] === "kiro") {
+        const dir = flag(rest, "--dir");
+        if (!dir) throw new Error("fleet kiro needs --dir <power dir>");
+        for (const f of writeKiroPower(path.resolve(dir))) console.log(`wrote ${f}`);
+      } else throw new Error("fleet takes: claude-code, skill, kiro --dir <power dir>");
       return 0;
     }
     case "config": {
@@ -673,10 +691,12 @@ async function main(argv: string[]): Promise<number> {
           return {} as T;
         }
       };
+      // A fleet-installed hook answers nothing outside repositories that opted in with the project file.
+      const repo = rest.includes(IF_PROJECT_FILE_FLAG) ? onlyMarkedRepos(repoContext) : repoContext;
       const hookDeps = (c: Config) => ({
         config: c,
         refresh: () => freshConfig(c, { force: true }).catch(() => null),
-        repo: repoContext,
+        repo,
         readTranscript: (file: string) => readFileSync(file, "utf8"),
         spool: new Spool(spoolDir()),
         checkpoints: new Checkpoints(stateDir()),
@@ -712,6 +732,10 @@ async function main(argv: string[]): Promise<number> {
       const payload = parse<HookPayload>();
       if (!config) {
         process.stdout.write("{}");
+        return 0;
+      }
+      if (harness === "kiro") {
+        process.stdout.write(await runKiroTap(payload, hookDeps(config)));
         return 0;
       }
       process.stdout.write(await runClaudeCodeTap(payload, { ...hookDeps(config), ...(harness === "codex" ? { parseTranscript: parseCodexTranscript } : {}) }));
