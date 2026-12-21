@@ -425,7 +425,8 @@ async function main(argv: string[]): Promise<number> {
       const asJson = args.includes("--json");
       if (args[0] === "put" && scope) {
         const file = flag(args, "--file");
-        const drafts = args.includes("--item") ? parseItemArgs(args.slice(1)) : parseItems(file ? readFileSync(file, "utf8") : await readStdin());
+        const plain = args.filter((a) => a !== "--json");
+        const drafts = plain.includes("--item") ? parseItemArgs(plain.slice(1)) : parseItems(file ? readFileSync(file, "utf8") : await readStdin());
         const range = upstream?.range;
         const out = await withAuth(config, (c) => putItems(drafts, { config: c, repo, scope, ...(range !== undefined ? { range } : {}), checkpoints: new Checkpoints(stateDir()) }));
         console.log(asJson ? JSON.stringify({ ...out, scope, ...(range !== undefined ? { package: repo.branch, range } : {}) }) : renderReceipt(out, { ...repo, scope, ...(range !== undefined ? { range } : {}) }));
@@ -437,7 +438,8 @@ async function main(argv: string[]): Promise<number> {
       }
       const file = flag(args, "--file");
       const anyway = args.includes("--block-anyway");
-      const plain = args.filter((a) => a !== "--block-anyway");
+      // Flags of the command itself are not item arguments, wherever they stand.
+      const plain = args.filter((a) => a !== "--block-anyway" && a !== "--json");
       let drafts = plain.includes("--item") ? parseItemArgs(plain.slice(1)) : parseItems(file ? readFileSync(file, "utf8") : await readStdin());
       // A blocking check is run over the checkout first; one the code already breaks widely is written as a warning.
       if (!anyway && drafts.some((d) => d.check?.block)) {
