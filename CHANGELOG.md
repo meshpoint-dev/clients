@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.40.0
+
+Correction detection follows `@meshpoint/sdk` 1.24.0: task prompts ("we need to", "lets", "can you"), "still" inside a question, "should have", "accidentally" without "you" and "stop <thing>" no longer count as corrections, so the checkpoint nudge quotes fewer task prompts. Measured on real sessions: precision 77% to 92% with no correction lost (2026-12-21).
+
 ## 1.39.1
 
 `items put --json` works with `--item` arguments again; the flag was being read as an item argument and rejected (2026-12-21).
