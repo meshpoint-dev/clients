@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.44.0
+
+Conventions say why. The skill asks for the reason at the end of a convention's body, and the `items put` receipt names conventions whose body has no reason word ("because", "so that", "otherwise", ...) so the writer can rewrite them with `--supersedes`. Nothing is dropped: measured on 49 real conventions on 2026-12-21, 6% carried a reason word while many gave the reason without one, so the exports keep every rule (2026-12-21).
+
 ## 1.43.0
 
 Fleet rollout. `meshpoint fleet claude-code` prints the hooks block for Claude Code managed settings (the `connect claude-code` entries, each running `meshpoint tap claude-code --if-project-file`); `fleet skill` prints the checkpoint skill for the managed skills directory; `fleet kiro --dir <power dir>` writes a Kiro power (`plugin.json`, `hooks.json`, the skill) whose hooks run the new `meshpoint tap kiro` adapter, which answers in the Agent Plugins shape (`additional_context`, `decision`). With `--if-project-file` any `tap` answers nothing in a checkout whose root has no `.meshpoint.json`, so fleet-wide hooks stay project-scoped and a repository opts in by committing that file (2026-12-21).

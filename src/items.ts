@@ -210,7 +210,18 @@ export interface PutOutcome extends PutResult {
   missing: string[];
   // Anchors given by hand whose text is not in the file, as `path:text`.
   unanchored?: string[];
+  // Conventions whose body gives no reason, by id. Measured 2026-12-21 on 49 real conventions: 6%
+  // carried a reason word, so this warns and never drops; the export keeps every rule.
+  unreasoned?: string[];
   items: WrittenItem[];
+}
+
+// A convention's reason, by the words that introduce one. Bodies also give reasons without them
+// ("console.log lines never reach the log drain"), so a miss is a nudge in the receipt, not a verdict.
+const REASON_RE = /\b(?:because|so that|since|otherwise|or else|without (?:it|this|that)|which (?:keeps|avoids|prevents|breaks|lets|makes|means)|to (?:keep|avoid|prevent|stop|catch|make sure))\b/i;
+
+export function givesReason(body: string): boolean {
+  return REASON_RE.test(body);
 }
 
 // Each item gets its refs (paths named in its text that exist in the checkout), its anchors (quotes
@@ -245,7 +256,8 @@ export async function putItems(drafts: ItemDraft[], deps: PutDeps): Promise<PutO
     deps.checkpoints.markCheckpoint(project, branch, now());
     deps.touched?.clear(project, branch);
   }
-  return { ...out, missing: [...missing], unanchored, items: items.map((i) => ({ id: i.id, kind: i.kind, title: i.title, refs: i.refs ?? [], ...(i.anchors ? { anchors: i.anchors } : {}), ...(i.check ? { check: i.check } : {}), ...(i.applies ? { applies: i.applies } : {}) })) };
+  const unreasoned = items.filter((i) => i.kind === "convention" && !givesReason(i.body)).map((i) => i.id);
+  return { ...out, missing: [...missing], unanchored, ...(unreasoned.length > 0 ? { unreasoned } : {}), items: items.map((i) => ({ id: i.id, kind: i.kind, title: i.title, refs: i.refs ?? [], ...(i.anchors ? { anchors: i.anchors } : {}), ...(i.check ? { check: i.check } : {}), ...(i.applies ? { applies: i.applies } : {}) })) };
 }
 
 function readWorkingTree(abs: string): string | null {
@@ -304,6 +316,7 @@ export function renderReceipt(out: PutOutcome, where: { project: string; branch:
   if (out.superseded > 0) lines.push(`Superseded ${out.superseded}: ${(out.superseded_ids ?? []).map(shortId).join(", ") || "earlier items"}.`);
   if (out.missing.length > 0) lines.push(`Not found in the checkout, so not linked: ${out.missing.join(", ")}.`);
   if (out.unanchored && out.unanchored.length > 0) lines.push(`Anchor text not in the file, so not pinned: ${out.unanchored.join(", ")}.`);
+  if (out.unreasoned && out.unreasoned.length > 0) lines.push(`No reason given: ${out.unreasoned.map(shortId).join(", ")}. A convention is followed when it says why; rewrite it with the reason and --supersedes <id>.`);
   return lines.join("\n");
 }
 

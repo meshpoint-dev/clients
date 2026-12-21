@@ -23,7 +23,7 @@ Each item is an object \`{"kind", "title", "body"}\`. \`kind\` is one of:
 
 - \`decision\`: a choice made and why
 - \`gotcha\`: something that bit or will bite
-- \`convention\`: how things are done here
+- \`convention\`: how things are done here, and why: a rule with no reason is followed less and cannot be judged later, so end the body with the reason ("because ...")
 - \`fact\`: a stable truth about the code or environment
 - \`status\`: where the work stands
 - \`todo\`: an agreed next step

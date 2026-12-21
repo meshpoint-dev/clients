@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Checkpoints } from "../src/checkpoints.js";
-import { blameItem, branchItems, confirmItems, meContext, orgContext, parseItemArgs, parseItems, putItems, renderBlame, renderReceipt, renderWhy, retractItems, shortId, upstreamContext, whyPath } from "../src/items.js";
+import { blameItem, branchItems, confirmItems, givesReason, meContext, orgContext, parseItemArgs, parseItems, putItems, renderBlame, renderReceipt, renderWhy, retractItems, shortId, upstreamContext, whyPath } from "../src/items.js";
 import { Touched } from "../src/touched.js";
 
 let dir: string;
@@ -356,5 +356,16 @@ describe("shortId", () => {
     expect(shortId("84744c65-9e2f-49c1-a1fc-7ed1ab033793")).toBe("84744c65");
     expect(shortId("gh-review-4770675118")).toBe("gh-review-4770675118");
     expect(shortId("d1")).toBe("d1");
+  });
+
+  it("warns in the receipt about a convention whose body gives no reason, and keeps it", () => {
+    expect(givesReason("Use the logger from src/log.ts because console lines never reach the drain.")).toBe(true);
+    expect(givesReason("Wrap list queries so that deleted rows stay out.")).toBe(true);
+    expect(givesReason("Use rg, not grep.")).toBe(false);
+    const out = { count: 2, superseded: 0, items: [{ id: "c0nv0001-x", kind: "convention" as const, title: "Use rg", refs: [] }, { id: "c0nv0002-y", kind: "convention" as const, title: "Log through the logger", refs: [] }], missing: [], unreasoned: ["c0nv0001-x"] };
+    const receipt = renderReceipt(out, { project: "p", branch: "master" });
+    expect(receipt).toContain("[convention] Use rg");
+    expect(receipt.split("\n").at(-1)).toBe(`No reason given: ${shortId("c0nv0001-x")}. A convention is followed when it says why; rewrite it with the reason and --supersedes <id>.`);
+    expect(renderReceipt({ ...out, unreasoned: undefined }, { project: "p", branch: "master" })).not.toContain("No reason");
   });
 });
