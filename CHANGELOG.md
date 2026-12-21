@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.45.0
+
+Quiet nudges in every harness (platform #11). The checkpoint nudge now rides a channel the user never sees: Cursor `postToolUse` `additional_context` on the first tool call after it falls due (the `stop` hook never answers `followup_message`); Antigravity the `injectSteps` system message of the next prompt's first model call (`Stop` always answers `stop`); pi the hidden custom message of the next user prompt (`agent_before_settle` only spools); OpenCode the system prompt of the next user turn through `experimental.chat.system.transform` (no more `promptAsync` follow-up). OpenClaw already delivered it inside the bootstrap context (2026-12-21).
+
 ## 1.44.1
 
 Conventions say why. The skill asks for the reason at the end of a convention's body, and the `items put` receipt names conventions whose body has no reason word ("because", "so that", "otherwise", ...) so the writer can rewrite them with `--supersedes`. Nothing is dropped: measured on 49 real conventions on 2026-12-21, 6% carried a reason word while many gave the reason without one, so the exports keep every rule (2026-12-21).

@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TranscriptEntry } from "../src/claude-code/transcript.js";
 import { connectPi, extensionStub, piPaths } from "../src/pi/connect.js";
-import { assistantEntries, INJECT_TYPE, meshpointExtension, NUDGE_TYPE, type PiApi, type PiContext, type PiEvents, type TapLike } from "../src/pi/extension.js";
+import { assistantEntries, INJECT_TYPE, meshpointExtension, type PiApi, type PiContext, type PiEvents, type TapLike } from "../src/pi/extension.js";
 
 type Handler = (event: unknown, ctx: PiContext) => unknown;
 
@@ -70,7 +70,7 @@ describe("pi extension", () => {
     expect(open).toHaveBeenCalledWith("sess-1", "/repo/sub", "pi");
     const first = await pi.emit("before_agent_start", { messageType: "user", prompt: "fix it" });
     expect(first).toEqual({ message: { customType: INJECT_TYPE, content: "# Meshpoint: recall", display: false } });
-    expect(tap.calls).toEqual(["start", "user:fix it"]);
+    expect(tap.calls).toEqual(["start", "user:fix it", "nudge"]);
 
     expect(await pi.emit("before_agent_start", { messageType: "user", prompt: "again" })).toBeUndefined();
     expect(await pi.emit("before_agent_start", { messageType: "custom" })).toBeUndefined();
@@ -109,22 +109,25 @@ describe("pi extension", () => {
     expect(tap.assistant).toHaveBeenCalledTimes(1);
   });
 
-  it("appends the nudge and asks for one more model request when a checkpoint is due", async () => {
+  it("delivers a due nudge as the hidden message of the next user prompt, never at settle", async () => {
     const pi = new FakePi();
-    const tap = fakeTap({ nudge: vi.fn(() => "Meshpoint checkpoint due. Run the meshpoint skill now, then continue.") });
+    const nudge = "Meshpoint checkpoint due. Run the meshpoint skill now, then continue.";
+    const tap = fakeTap({ nudge: vi.fn(() => nudge) });
     meshpointExtension(pi, { open: async () => tap });
     await pi.emit("session_start", { reason: "startup" });
-    await pi.emit("turn_end", { message: assistantMessage("Reply.") });
-    expect(await pi.emit("agent_before_settle", { outcome: "completed" })).toEqual({
-      entries: [{ type: "custom_message", customType: NUDGE_TYPE, content: "Meshpoint checkpoint due. Run the meshpoint skill now, then continue.", display: true }],
-      continue: true,
+    // The first prompt carries recall and the nudge in one hidden message.
+    expect(await pi.emit("before_agent_start", { messageType: "user", prompt: "fix it" })).toEqual({
+      message: { customType: INJECT_TYPE, content: `# Meshpoint: recall\n\n${nudge}`, display: false },
     });
-
-    // An aborted run is spooled but never continued.
-    await pi.emit("turn_end", { message: assistantMessage("Partial.") });
-    expect(await pi.emit("agent_before_settle", { outcome: "aborted" })).toBeUndefined();
-    expect(tap.assistant).toHaveBeenCalledWith("Partial.", []);
-    expect(tap.nudge).toHaveBeenCalledTimes(1);
+    await pi.emit("turn_end", { message: assistantMessage("Reply.") });
+    // Settle only spools; the run ends on its own.
+    expect(await pi.emit("agent_before_settle", { outcome: "completed" })).toBeUndefined();
+    expect(tap.assistant).toHaveBeenCalledWith("Reply.", []);
+    // With recall already injected, the next prompt's hidden message is the nudge alone.
+    expect(await pi.emit("before_agent_start", { messageType: "user", prompt: "next" })).toEqual({
+      message: { customType: INJECT_TYPE, content: nudge, display: false },
+    });
+    expect(tap.nudge).toHaveBeenCalledTimes(2);
   });
 
   it("counts the resumed branch's assistant replies toward the checkpoint", async () => {
@@ -140,6 +143,8 @@ describe("pi extension", () => {
     await pi.emit("session_start", { reason: "resume" }, context(branch));
     await pi.emit("turn_end", { message: assistantMessage("now") });
     await pi.emit("agent_before_settle", { outcome: "completed" });
+    // The next prompt decides on the nudge from every reply so far.
+    await pi.emit("before_agent_start", { messageType: "user", prompt: "next" });
     expect(tap.entries).toEqual([
       { role: "assistant", text: "earlier", paths: [], at: 2 },
       { role: "assistant", text: "now", paths: [], at: 9 },
@@ -158,7 +163,7 @@ describe("pi extension", () => {
       message: { customType: INJECT_TYPE, content: "# Meshpoint: recall", display: false },
     });
     await pi.emit("session_shutdown", { reason: "quit" });
-    expect(tap.calls).toEqual(["start", "user:one", "end", "start", "user:two", "end"]);
+    expect(tap.calls).toEqual(["start", "user:one", "nudge", "end", "start", "user:two", "nudge", "end"]);
 
     // After shutdown the old tap is gone: nothing is spooled and nothing is injected.
     await pi.emit("turn_end", { message: assistantMessage("late") });

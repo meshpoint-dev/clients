@@ -170,14 +170,16 @@ describe("antigravity tap", () => {
     expect(captures()).toHaveLength(1);
   });
 
-  it("keeps the agent going once when a checkpoint is due", async () => {
+  it("delivers a due nudge once, hidden in the next prompt's inject step, and lets every Stop pass", async () => {
     const d = deps({ readTranscript: () => replies(CHECKPOINT_TURNS) });
-    // One Stop is one reply; the twentieth makes the checkpoint due.
-    for (let i = 0; i < CHECKPOINT_TURNS - 1; i += 1) expect(await runAntigravityTap(payload("Stop", { fullyIdle: true }), d)).toBe('{"decision":"stop"}');
-    const out = JSON.parse(await runAntigravityTap(payload("Stop", { fullyIdle: true }), d));
-    expect(out.decision).toBe("continue");
-    expect(out.reason).toContain("meshpoint");
-    expect(await runAntigravityTap(payload("Stop", { fullyIdle: true }), d)).toBe('{"decision":"stop"}');
+    expect(JSON.parse(await runAntigravityTap(payload("PreInvocation", { invocationNum: 0, lastUserInput: "start" }), d)).injectSteps).toHaveLength(1);
+    // One Stop is one reply; the twentieth makes the checkpoint due, and still answers stop.
+    for (let i = 0; i < CHECKPOINT_TURNS; i += 1) expect(await runAntigravityTap(payload("Stop", { fullyIdle: true }), d)).toBe('{"decision":"stop"}');
+    const out = JSON.parse(await runAntigravityTap(payload("PreInvocation", { invocationNum: 0, lastUserInput: "next" }), d));
+    expect(out.injectSteps).toHaveLength(1);
+    expect(out.injectSteps[0].systemMessage.systemMessage).toContain("meshpoint");
+    expect(out.injectSteps[0].systemMessage.systemMessage).not.toContain("# Meshpoint:");
+    expect(await runAntigravityTap(payload("PreInvocation", { invocationNum: 0, lastUserInput: "later" }), d)).toBe("{}");
   });
 
   it("infers the event from the payload when the command argument is missing", async () => {

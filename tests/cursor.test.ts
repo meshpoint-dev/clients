@@ -98,10 +98,9 @@ describe("cursor tap", () => {
     expect(text).toContain("- d1 [decision] Use KV: edge speed");
   });
 
-  it("lets every prompt through, spools it under the conversation id, and skips its own nudge echo", async () => {
+  it("lets every prompt through and spools it under the conversation id", async () => {
     const d = deps();
     expect(await runCursorTap(payload("beforeSubmitPrompt", { prompt: "add tests", attachments: [] }), d)).toBe('{"continue":true}');
-    expect(await runCursorTap(payload("beforeSubmitPrompt", { prompt: "Meshpoint checkpoint due (20 replies since the last one). Run the meshpoint skill now, then continue." }), d)).toBe('{"continue":true}');
     expect(d.spool.read("c1").map((t) => t.body)).toEqual(["[user] add tests"]);
   });
 
@@ -149,17 +148,18 @@ describe("cursor tap", () => {
     expect(calls.filter((c) => c.url.includes("/v1/capture"))).toHaveLength(2);
   });
 
-  it("nudges through followup_message once enough replies pile up, only on completed stops, and not twice", async () => {
+  it("delivers a due nudge once as additional_context on the next tool call, and never through stop", async () => {
     const d = deps({ readTranscript: () => replies(CHECKPOINT_TURNS) });
     // One afterAgentResponse is one reply; the transcript's record count does not matter.
-    for (let i = 0; i < CHECKPOINT_TURNS; i += 1) await runCursorTap(payload("afterAgentResponse", { text: "Added." }), d);
-    expect(await runCursorTap(payload("stop", { status: "aborted", loop_count: 0 }), d)).toBe("{}");
-    const out = JSON.parse(await runCursorTap(payload("stop", { status: "completed", loop_count: 0 }), d));
-    expect(Object.keys(out)).toEqual(["followup_message"]);
-    expect(out.followup_message).toContain("Run the meshpoint skill now");
-    // The follow-up's own stop, and every stop after it, pass until the counter refills.
-    expect(await runCursorTap(payload("stop", { status: "completed", loop_count: 1 }), d)).toBe("{}");
-    expect(await runCursorTap(payload("stop", { status: "completed", loop_count: 1 }), d)).toBe("{}");
+    for (let i = 0; i < CHECKPOINT_TURNS - 1; i += 1) await runCursorTap(payload("afterAgentResponse", { text: "Added." }), d);
+    expect(await runCursorTap(payload("postToolUse", { tool_name: "shell", tool_input: { command: "ls" } }), d)).toBe("{}");
+    await runCursorTap(payload("afterAgentResponse", { text: "Added." }), d);
+    expect(await runCursorTap(payload("stop", { status: "completed", loop_count: 0 }), d)).toBe("{}");
+    const out = JSON.parse(await runCursorTap(payload("postToolUse", { tool_name: "shell", tool_input: { command: "ls" } }), d));
+    expect(Object.keys(out)).toEqual(["additional_context"]);
+    expect(out.additional_context).toContain("Run the meshpoint skill now");
+    // Once delivered, the following tool calls carry nothing until the counter refills.
+    expect(await runCursorTap(payload("postToolUse", { tool_name: "shell", tool_input: { command: "ls" } }), d)).toBe("{}");
   });
 
   it("does nothing outside a repo with an origin remote, and ignores events it does not manage", async () => {

@@ -108,28 +108,34 @@ describe("opencode hooks", () => {
     expect(h.spool.read("s1")).toHaveLength(0);
   });
 
-  it("nudges once through a prompt when enough replies pile up and skips capturing the nudge itself", async () => {
+  it("delivers a due nudge once, hidden in the system prompt of the next user turn, never as a prompt", async () => {
     const h = hooks();
     await h.event({ event: SESSION });
     for (let i = 0; i < CHECKPOINT_TURNS - 1; i += 1) await reply(h, i);
     // A second text part of the same message is the same reply.
     await h["experimental.text.complete"]({ sessionID: "s1", messageID: `m${CHECKPOINT_TURNS - 2}` }, { text: "more" });
     await h.event({ event: idle });
-    expect(prompts).toHaveLength(0);
+    await h["chat.message"]({ sessionID: "s1" }, { parts: [{ type: "text", text: "go on" }] });
+    const early = ["base"];
+    await h["experimental.chat.system.transform"]({ sessionID: "s1" }, { system: early });
+    expect(early).toHaveLength(2);
 
     await reply(h, CHECKPOINT_TURNS);
     await h.event({ event: idle });
-    expect(prompts).toHaveLength(1);
-    const nudge: string = prompts[0].body.parts[0].text;
-    expect(nudge).toContain("meshpoint skill");
-    expect(prompts[0]).toMatchObject({ path: { id: "s1" }, body: { agent: "build", model: { providerID: "p", modelID: "m" } } });
+    expect(prompts).toHaveLength(0);
+    await h["chat.message"]({ sessionID: "s1" }, { parts: [{ type: "text", text: "and then" }] });
+    const system = ["base"];
+    await h["experimental.chat.system.transform"]({ sessionID: "s1" }, { system });
+    expect(system).toHaveLength(3);
+    expect(system[2]).toContain("meshpoint skill");
 
-    const before = h.spool.read("s1").length;
-    await h["chat.message"]({ sessionID: "s1" }, { parts: [{ type: "text", text: nudge }] });
-    expect(h.spool.read("s1")).toHaveLength(before);
+    // The nudge rides once; the following turn carries recall alone.
     await h["experimental.text.complete"]({ sessionID: "s1", messageID: "mx" }, { text: "Items written." });
-    await h.event({ event: idle });
-    expect(prompts).toHaveLength(1);
+    await h["chat.message"]({ sessionID: "s1" }, { parts: [{ type: "text", text: "thanks" }] });
+    const after = ["base"];
+    await h["experimental.chat.system.transform"]({ sessionID: "s1" }, { system: after });
+    expect(after).toHaveLength(2);
+    expect(prompts).toHaveLength(0);
   });
 
   it("flushes before compaction and deletion, and re-injects after compaction", async () => {

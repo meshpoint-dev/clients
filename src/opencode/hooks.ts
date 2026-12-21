@@ -62,6 +62,7 @@ interface SessionState {
   lastMessage: string;
   // Files touched since the last text part.
   paths: string[];
+  // A due checkpoint nudge, pushed into the system prompt of the turn that follows the user's next message.
   nudge: string | null;
   agent?: string;
   model?: OpencodeModel;
@@ -157,13 +158,6 @@ export function createOpencodeHooks(deps: OpencodeHookDeps): OpencodeHooks {
           if (!s || !id) return;
           await enqueue(s, async (tap) => {
             await tap.flush(false);
-            const nudge = tap.nudge(s.entries);
-            if (!nudge) return;
-            s.nudge = nudge;
-            await deps.client.session.promptAsync({
-              path: { id },
-              body: { ...(s.agent ? { agent: s.agent } : {}), ...(s.model ? { model: s.model } : {}), parts: [{ type: "text", text: nudge }] },
-            });
           });
           return;
         }
@@ -187,12 +181,12 @@ export function createOpencodeHooks(deps: OpencodeHookDeps): OpencodeHooks {
       if (input.agent) s.agent = input.agent;
       if (input.model) s.model = input.model;
       const text = partsText(output.parts);
-      if (s.nudge && text === s.nudge) {
-        s.nudge = null;
-        return;
-      }
       s.paths = [];
-      await enqueue(s, (tap) => tap.user(text));
+      await enqueue(s, async (tap) => {
+        await tap.user(text);
+        // The nudge is decided at the prompt and delivered hidden, through the system prompt below.
+        s.nudge = tap.nudge(s.entries);
+      });
     },
 
     "experimental.chat.system.transform": async (input, output) => {
@@ -200,6 +194,10 @@ export function createOpencodeHooks(deps: OpencodeHookDeps): OpencodeHooks {
       if (!s) return;
       await Promise.race([s.started, sleep(deps.injectWaitMs ?? INJECT_WAIT_MS)]);
       if (s.inject) output.system.push(s.inject);
+      if (s.nudge) {
+        output.system.push(s.nudge);
+        s.nudge = null;
+      }
     },
 
     "experimental.text.complete": async (input, output) => {

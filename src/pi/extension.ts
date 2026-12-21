@@ -63,7 +63,6 @@ export interface PiExtensionDeps {
 }
 
 export const INJECT_TYPE = "meshpoint";
-export const NUDGE_TYPE = "meshpoint-nudge";
 const EDITING_TOOLS = new Set(["edit", "write"]);
 
 export function messageText(content: string | PiContent[]): string {
@@ -88,10 +87,10 @@ export function assistantEntries(branch: PiEntry[]): TranscriptEntry[] {
 }
 
 // Event mapping: session_start opens the Tap and starts recall in the background; the first
-// user run injects it as a hidden custom message and records the prompt; turn_end and tool_call
-// collect the run's reply text and edited files; agent_before_settle spools the reply and, when a
-// checkpoint is due, appends the nudge and asks for one more model request; compaction and
-// shutdown flush. Every handler swallows failures: the mesh must never break pi.
+// user run injects it as a hidden custom message and records the prompt, and a due checkpoint
+// nudge rides in that same hidden message, so the user never sees it; turn_end and tool_call
+// collect the run's reply text and edited files; agent_before_settle spools the reply; compaction
+// and shutdown flush. Every handler swallows failures: the mesh must never break pi.
 export function meshpointExtension(pi: PiApi, deps: PiExtensionDeps = {}): void {
   const open = deps.open ?? openTap;
   const now = deps.now ?? Date.now;
@@ -124,9 +123,9 @@ export function meshpointExtension(pi: PiApi, deps: PiExtensionDeps = {}): void 
     quiet(async () => {
       if (!tap || event.messageType !== "user") return undefined;
       await tap.user(event.prompt);
-      if (!inject) return undefined;
-      const text = await inject;
+      const start = inject ? await inject : "";
       inject = null;
+      const text = [start, tap.nudge(entries)].filter(Boolean).join("\n\n");
       return text ? { message: { customType: INJECT_TYPE, content: text, display: false } } : undefined;
     }),
   );
@@ -167,10 +166,7 @@ export function meshpointExtension(pi: PiApi, deps: PiExtensionDeps = {}): void 
       if (!text && touched.length === 0) return undefined;
       await tap.assistant(text, touched);
       entries.push({ role: "assistant", text, paths: touched, at: now() });
-      if (event.outcome !== "completed") return undefined;
-      const nudge = tap.nudge(entries);
-      if (!nudge) return undefined;
-      return { entries: [{ type: "custom_message", customType: NUDGE_TYPE, content: nudge, display: true }], continue: true };
+      return undefined;
     }),
   );
 

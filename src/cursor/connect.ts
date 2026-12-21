@@ -6,8 +6,8 @@ import { IMPORT_SKILL_NAME, importSkillMarkdown, skillMarkdown, SKILL_NAME } fro
 export const CURSOR_TAP_COMMAND = "meshpoint tap cursor";
 const HOOK_TIMEOUT_S = 30;
 
-// afterAgentResponse carries the reply text; stop only decides on the checkpoint nudge;
-// postToolUse is where a file notice can reach the agent (additional_context).
+// afterAgentResponse carries the reply text; stop is installed so the event is answered but never
+// used to follow up; postToolUse is where a file notice and a due nudge reach the agent (additional_context).
 export const CURSOR_EVENTS = ["sessionStart", "beforeSubmitPrompt", "postToolUse", "afterAgentResponse", "stop", "preCompact", "sessionEnd"] as const;
 
 interface CursorHook {

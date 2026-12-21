@@ -1,6 +1,6 @@
 import { toolFilePaths, type TapDeps } from "../claude-code/tap.js";
 import { lastAssistantTurn, type TranscriptEntry } from "../claude-code/transcript.js";
-import { NUDGE_PREFIX, Tap } from "../tap.js";
+import { Tap } from "../tap.js";
 import { parseCursorTranscript } from "./transcript.js";
 
 // Cursor's hook dialect, per https://cursor.com/docs/hooks ("Reference"): camelCase event names,
@@ -69,19 +69,21 @@ export async function runCursorTap(payload: CursorHookPayload, deps: TapDeps): P
       return text ? JSON.stringify({ additional_context: text }) : "{}";
     }
     case "beforeSubmitPrompt": {
-      // A stop hook's followup_message comes back through here as a user prompt; keep ours out of the capture.
-      const prompt = payload.prompt ?? "";
-      await tap.user(prompt.startsWith(NUDGE_PREFIX) ? "" : prompt);
+      await tap.user(payload.prompt ?? "");
       return CONTINUE;
     }
     case "postToolUse": {
-      // After a file edit: the only Cursor event around a tool call that takes additional_context.
+      // The one hidden channel Cursor offers after session start: additional_context on a tool
+      // result. File notices ride here after an edit, and a due checkpoint nudge rides on the first
+      // tool call after it falls due, since beforeSubmitPrompt takes no context field.
       const files = payload.file_path ? [payload.file_path] : toolFilePaths(payload.tool_input);
       const notices: string[] = [];
       for (const file of files) {
         const text = await tap.edit(file);
         if (text) notices.push(text);
       }
+      const nudge = tap.nudge(transcript());
+      if (nudge) notices.push(nudge);
       return notices.length > 0 ? JSON.stringify({ additional_context: notices.join("\n\n") }) : "{}";
     }
     case "afterAgentResponse": {
@@ -89,14 +91,9 @@ export async function runCursorTap(payload: CursorHookPayload, deps: TapDeps): P
       await tap.assistant(payload.text ?? "", lastAssistantTurn(transcript())?.paths ?? []);
       return "{}";
     }
-    case "stop": {
-      // A non-empty followup_message is auto-submitted as the next user message, which keeps the
-      // agent going so it writes its items now. Recording the nudge already stops it repeating;
-      // Cursor's own loop_limit (default 5 per script) caps follow-ups per conversation on top.
-      if (payload.status !== undefined && payload.status !== "completed") return "{}";
-      const reason = tap.nudge(transcript());
-      return reason ? JSON.stringify({ followup_message: reason }) : "{}";
-    }
+    case "stop":
+      // Never a followup_message: Cursor would submit it as a visible user message.
+      return "{}";
     case "preCompact":
     case "sessionEnd":
       await tap.end();

@@ -1,6 +1,6 @@
 {
   "name": "@meshpoint/cli",
-  "version": "1.44.1",
+  "version": "1.45.0",
   "description": "Meshpoint CLI and harness adapters: shared agent memory for developer teams",
   "keywords": [
     "meshpoint",

@@ -127,25 +127,28 @@ export async function runAntigravityTap(payload: AntigravityHookPayload, deps: A
     case "PreInvocation": {
       // invocationNum is 0-indexed: 0 is the first model call of an execution (one user prompt).
       if ((payload.invocationNum ?? 0) !== 0) return "{}";
-      const out = await recall();
+      const recalled = conversations.read(conversation).recalled;
+      const start = recalled ? "" : await tap.start();
+      if (!recalled) conversations.update(conversation, { recalled: true });
       const prompt = (payload.lastUserInput ?? lastUserText(transcript()) ?? "").trim();
       const hash = prompt ? createHash("sha256").update(prompt).digest("hex").slice(0, 16) : "";
       if (prompt && conversations.read(conversation).user !== hash) {
         await tap.user(prompt);
         conversations.update(conversation, { user: hash });
       }
-      return out;
+      // A due checkpoint nudge rides in the same hidden system message as recall, at the first
+      // model call of the prompt, so the user never sees it.
+      const text = [start, tap.nudge(transcript())].filter(Boolean).join("\n\n");
+      return text ? inject(text) : "{}";
     }
     case "Stop": {
       const entries = transcript();
       const turn = lastAssistantTurn(entries);
       await tap.assistant(turn?.text ?? "", turn?.paths ?? []);
-      // decision "continue" re-enters the loop with reason as a system message. The nudge record
-      // keeps the continuation's own Stop from nudging again.
-      const reason = tap.nudge(entries);
+      // Never "continue": its reason lands in the conversation where the user reads it.
       // There is no session-end event; fullyIdle means the agent and its background tasks are done.
       if (payload.fullyIdle === true) await tap.end();
-      return reason ? JSON.stringify({ decision: "continue", reason }) : ALLOW_STOP;
+      return ALLOW_STOP;
     }
     default:
       return empty;
