@@ -40,6 +40,7 @@ function fakeTap(over: Partial<TapLike> = {}): TapLike & { calls: string[]; entr
     assistant: vi.fn(async (text: string, paths: string[] = []) => {
       calls.push(`assistant:${text}:${paths.join(",")}`);
     }),
+    state: vi.fn(async () => undefined),
     nudge: vi.fn((entries: readonly TranscriptEntry[]) => {
       tap.entries = entries;
       calls.push("nudge");

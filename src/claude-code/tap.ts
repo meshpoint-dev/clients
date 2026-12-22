@@ -27,6 +27,8 @@ export interface HookPayload {
   // PreToolUse and PostToolUse.
   tool_name?: string;
   tool_input?: Record<string, unknown>;
+  // Notification: permission_prompt, idle_prompt, and others.
+  notification_type?: string;
 }
 
 const TOOL_PATH_KEYS = ["file_path", "path", "notebook_path"] as const;
@@ -144,6 +146,7 @@ export async function runClaudeCodeTap(payload: HookPayload, deps: TapDeps): Pro
       return text ? JSON.stringify({ hookSpecificOutput: { hookEventName: event, additionalContext: text } }) : "{}";
     }
     case "UserPromptSubmit": {
+      await tap.state("working");
       await tap.user(payload.prompt ?? "");
       // The nudge answers the replies already given, so the agent writes its items as the first
       // thing of this turn. The transcript may still lack this prompt; nothing here needs it.
@@ -152,6 +155,7 @@ export async function runClaudeCodeTap(payload: HookPayload, deps: TapDeps): Pro
     }
     case "PreToolUse":
     case "PostToolUse": {
+      await tap.state("working");
       const notices: string[] = [];
       const blocks: Violation[] = [];
       const newText = toolNewText(payload.tool_input);
@@ -171,11 +175,21 @@ export async function runClaudeCodeTap(payload: HookPayload, deps: TapDeps): Pro
       const entries = transcript();
       const turn = lastAssistantTurn(entries);
       await tap.assistant(turn?.text ?? "", turn?.paths ?? []);
+      await tap.state("idle");
+      return "{}";
+    }
+    // Teammates see a blocked agent (a permission prompt nobody has answered) or an idle one.
+    case "Notification": {
+      if (payload.notification_type === "permission_prompt") await tap.state("blocked");
+      else if (payload.notification_type === "idle_prompt") await tap.state("idle");
       return "{}";
     }
     case "PreCompact":
+      await tap.end();
+      return "{}";
     case "SessionEnd":
       await tap.end();
+      await tap.state("idle");
       return "{}";
     default:
       return empty;

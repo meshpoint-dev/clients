@@ -136,12 +136,24 @@ function age(ms: number): string {
   return m < 1 ? "just now" : `${m}m ago`;
 }
 
+// A working agent that touched the file under a minute ago is editing it now; after that the line
+// says how long ago, and whether the agent is still at it or waiting on a permission prompt.
+const EDITING_NOW_MS = 60_000;
+
+export function presenceLine(p: Presence, now: number): string {
+  const who = `${p.user}'s ${p.agent}`;
+  const since = age(now - p.updated_at);
+  if (p.state === "blocked") return `- ${who} edited this file ${since} on ${p.branch} and is waiting on a permission prompt.`;
+  if (p.state === "working") return now - p.updated_at < EDITING_NOW_MS ? `- ${who} is editing this file now on ${p.branch}.` : `- ${who} edited this file ${since} on ${p.branch} and is still working there.`;
+  return `- ${who} edited this file ${since} on ${p.branch}.`;
+}
+
 // The notice injected around an edit, or "" when there is nothing to say. An item this checkout
 // found stale or suspect says why, so the agent fixes or retracts it while it has the file open.
 export function renderEditNotice(filePath: string, items: readonly Item[], presence: readonly Presence[], now: number, warnings: readonly string[] = [], details: ReadonlyMap<string, Detail> = new Map()): string {
   if (items.length === 0 && presence.length === 0 && warnings.length === 0) return "";
   const lines = [`Meshpoint, ${filePath}:`, ...warnings];
-  for (const p of presence) lines.push(`- ${p.user}'s ${p.agent} edited this file ${age(now - p.updated_at)} on ${p.branch}.`);
+  for (const p of presence) lines.push(presenceLine(p, now));
   for (const i of items) {
     const tags = `${i.from_project ? ` (from ${projectLabel(i.from_project)})` : ""}${i.pending ? " (held for review; not yet the team's)" : ""}`;
     const d = details.get(i.id);

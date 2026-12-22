@@ -50,9 +50,18 @@ describe("edit context", () => {
     expect(itemsForFile(items, new Map(), "docs/x.md", 10).map((i) => i.id)).toEqual(["elsewhere"]);
   });
 
+  it("says a working teammate is editing the file now, and a blocked one is waiting", () => {
+    const now = 1_700_000_000_000;
+    const working = { agent: "codex", user: "alice", branch: "feature/x", paths: ["src/a.ts"], updated_at: now - 10_000, state: "working" as const, since: now - 60_000 };
+    expect(renderEditNotice("src/a.ts", [], [working], now)).toContain("- alice's codex is editing this file now on feature/x.");
+    expect(renderEditNotice("src/a.ts", [], [{ ...working, updated_at: now - 180_000 }], now)).toContain("- alice's codex edited this file 3m ago on feature/x and is still working there.");
+    expect(renderEditNotice("src/a.ts", [], [{ ...working, state: "blocked" }], now)).toContain("- alice's codex edited this file just now on feature/x and is waiting on a permission prompt.");
+    expect(renderEditNotice("src/a.ts", [], [{ ...working, state: "idle", updated_at: now - 120_000 }], now)).toContain("- alice's codex edited this file 2m ago on feature/x.");
+  });
+
   it("renders the notice with presence first and nothing when empty", () => {
     const now = 1_000_000;
-    const text = renderEditNotice("src/a.ts", [item("g", { title: "Watch the lock", body: "It is held across awaits." })], [{ agent: "codex", user: "alice", branch: "feature/x", paths: ["src/a.ts"], updated_at: now - 150_000 }], now);
+    const text = renderEditNotice("src/a.ts", [item("g", { title: "Watch the lock", body: "It is held across awaits." })], [{ agent: "codex", user: "alice", branch: "feature/x", paths: ["src/a.ts"], updated_at: now - 150_000, state: "idle", since: now - 150_000 }], now);
     expect(text).toBe(`Meshpoint, src/a.ts:\n- alice's codex edited this file 2m ago on feature/x.\n- [gotcha] Watch the lock: It is held across awaits.\n${PRECEDENCE_LINE}`);
     expect(renderEditNotice("src/a.ts", [], [], now)).toBe("");
     expect(renderEditNotice("src/a.ts", [item("h", { kind: "decision", title: "KV", body: "Edge.", pending: "imp_1" })], [], now)).toBe(`Meshpoint, src/a.ts:\n- [decision] KV: Edge. (held for review; not yet the team's)\n${PRECEDENCE_LINE}`);

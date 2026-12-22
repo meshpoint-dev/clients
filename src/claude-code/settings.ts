@@ -37,12 +37,14 @@ const EDIT_HOOK_TIMEOUT_S = 5;
 // every subagent the same block: a subagent starts with a fresh context and never sees the parent's
 // session-start hook output, so without it the agents that do the file work run rule-free.
 // PreToolUse on the editing tools carries the file-level notice (items naming the file, teammates on it).
+// Notification on permission and idle prompts reports the session blocked or idle to teammates.
 export const MANAGED_EVENTS: readonly ManagedEvent[] = [
   { event: "SessionStart", matcher: "startup|resume|clear|compact" },
   { event: "SubagentStart" },
   { event: "UserPromptSubmit" },
   { event: "PreToolUse", matcher: EDIT_TOOLS_MATCHER, timeout: EDIT_HOOK_TIMEOUT_S },
   { event: "Stop" },
+  { event: "Notification", matcher: "permission_prompt|idle_prompt" },
   { event: "PreCompact" },
   { event: "SessionEnd" },
 ];

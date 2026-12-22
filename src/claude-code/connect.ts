@@ -35,5 +35,5 @@ export function connectClaudeCode(opts: { remove: boolean; configDir?: string })
   writeFileSync(path.join(skillDir, "SKILL.md"), SKILL_MD);
   mkdirSync(importSkillDir, { recursive: true });
   writeFileSync(path.join(importSkillDir, "SKILL.md"), IMPORT_SKILL_MD);
-  return `installed meshpoint hooks in ${settingsPath} (SessionStart, UserPromptSubmit, PreToolUse on edits, Stop, PreCompact, SessionEnd), ${skillDir}/SKILL.md and ${importSkillDir}/SKILL.md`;
+  return `installed meshpoint hooks in ${settingsPath} (SessionStart, UserPromptSubmit, PreToolUse on edits, Stop, Notification, PreCompact, SessionEnd), ${skillDir}/SKILL.md and ${importSkillDir}/SKILL.md`;
 }

@@ -22,7 +22,7 @@ function safe(name: string): string {
 export class Checkpoints {
   constructor(private readonly dir: string) {}
 
-  private file(kind: "checkpoints" | "nudges" | "replies", name: string): string {
+  private file(kind: "checkpoints" | "nudges" | "replies" | "presence", name: string): string {
     return path.join(this.dir, kind, `${safe(name)}.json`);
   }
 
@@ -38,6 +38,23 @@ export class Checkpoints {
   private writeAt(file: string, at: number): void {
     mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
     writeFileSync(file, `${JSON.stringify({ at })}\n`, { mode: 0o600 });
+  }
+
+  // The live state last reported for a harness session (working, idle, blocked), so a harness that
+  // runs one process per event sends one request per change, not one per event.
+  presenceState(session: string): string | null {
+    try {
+      const v = (JSON.parse(readFileSync(this.file("presence", session), "utf8")) as { state?: unknown }).state;
+      return typeof v === "string" ? v : null;
+    } catch {
+      return null;
+    }
+  }
+
+  markPresence(session: string, state: string): void {
+    const file = this.file("presence", session);
+    mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+    writeFileSync(file, `${JSON.stringify({ state })}\n`, { mode: 0o600 });
   }
 
   lastCheckpoint(project: string, branch: string): number {

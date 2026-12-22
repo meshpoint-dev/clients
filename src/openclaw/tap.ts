@@ -134,12 +134,14 @@ export async function runOpenclawTap(event: OpenclawEvent, deps: OpenclawTapDeps
       break;
     }
     case "message:received":
+      await tap.state("working");
       await tap.user(context.content ?? "");
       break;
     case "message:sent": {
       if (context.success === false) break;
       const text = context.content ?? "";
       await tap.assistant(text);
+      await tap.state("idle");
       if (text) deps.replies.append(session, now(), text.length);
       const nudge = tap.nudge(deps.replies.entries(session));
       if (nudge) {

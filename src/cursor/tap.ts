@@ -69,6 +69,7 @@ export async function runCursorTap(payload: CursorHookPayload, deps: TapDeps): P
       return text ? JSON.stringify({ additional_context: text }) : "{}";
     }
     case "beforeSubmitPrompt": {
+      await tap.state("working");
       await tap.user(payload.prompt ?? "");
       return CONTINUE;
     }
@@ -76,6 +77,7 @@ export async function runCursorTap(payload: CursorHookPayload, deps: TapDeps): P
       // The one hidden channel Cursor offers after session start: additional_context on a tool
       // result. File notices ride here after an edit, and a due checkpoint nudge rides on the first
       // tool call after it falls due, since beforeSubmitPrompt takes no context field.
+      await tap.state("working");
       const files = payload.file_path ? [payload.file_path] : toolFilePaths(payload.tool_input);
       const notices: string[] = [];
       for (const file of files) {
@@ -89,14 +91,18 @@ export async function runCursorTap(payload: CursorHookPayload, deps: TapDeps): P
     case "afterAgentResponse": {
       // The documented text field is the reply; the transcript, when readable, adds the touched paths.
       await tap.assistant(payload.text ?? "", lastAssistantTurn(transcript())?.paths ?? []);
+      await tap.state("idle");
       return "{}";
     }
     case "stop":
       // Never a followup_message: Cursor would submit it as a visible user message.
       return "{}";
     case "preCompact":
+      await tap.end();
+      return "{}";
     case "sessionEnd":
       await tap.end();
+      await tap.state("idle");
       return "{}";
     default:
       return empty;

@@ -157,6 +157,7 @@ export function createOpencodeHooks(deps: OpencodeHookDeps): OpencodeHooks {
           const s = tracked(id);
           if (!s || !id) return;
           await enqueue(s, async (tap) => {
+            await tap.state("idle");
             await tap.flush(false);
           });
           return;
@@ -183,6 +184,7 @@ export function createOpencodeHooks(deps: OpencodeHookDeps): OpencodeHooks {
       const text = partsText(output.parts);
       s.paths = [];
       await enqueue(s, async (tap) => {
+        await tap.state("working");
         await tap.user(text);
         // The nudge is decided at the prompt and delivered hidden, through the system prompt below.
         s.nudge = tap.nudge(s.entries);

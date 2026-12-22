@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.48.0
+
+Teammates see what an agent is doing, not only that it was here. Every tap reports the session's live state to the platform once per change: working at a prompt or tool call, idle when the reply ends, and in Claude Code blocked when a permission prompt waits (new `Notification` hook; run `meshpoint connect claude-code` again to add it). The edit notice reads the state: "alice's codex is editing this file now on feature/x" within a minute of her last touch, "edited 4m ago on feature/x and is still working there" after, "and is waiting on a permission prompt" when blocked, plain "edited 4m ago" when idle. The session-start teammates list carries the state too (sdk 1.27.0 `Presence.state`, `since`) (2026-12-21).
+
 ## 1.47.0
 
 Reverted changes demote their items. When a merged pull request reverts an earlier change, the GitHub App marks the items written on it suspect with the reason `reverted by owner/repo#13` (sdk 1.26.0 `Item.state_note`). The CLI treats such an item as possibly stale wherever this checkout reaches no verdict of its own: the session start lists it under "Possibly stale" with that reason, the edit notice leads with it on the files the item names and asks for a confirm or a retract, and the checkpoint nudge names it. A verified sighting still clears the mark (2026-12-21).

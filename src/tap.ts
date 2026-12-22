@@ -1,5 +1,5 @@
 import path from "node:path";
-import { isExpired, MeshpointClient, MeshpointError, redact, type HookStats, type Item, type Presence, type RecallResponse } from "@meshpoint/sdk";
+import { isExpired, MeshpointClient, MeshpointError, redact, type HookStats, type Item, type Presence, type PresenceState, type RecallResponse } from "@meshpoint/sdk";
 import { committedConventions, committedPrinciples, ORG_END, ORG_START, type CommittedConventions } from "./agents-md.js";
 import { evaluateChecks, renderViolation, type Violation } from "./checks.js";
 import { CHECKPOINT_CHARS, CHECKPOINT_TURNS, type Checkpoints } from "./checkpoints.js";
@@ -82,6 +82,8 @@ const ALL_ITEMS_BUDGET = 100_000;
 const VERIFY_SEND_WAIT_MS = 800;
 // Longest an edit waits for presence from the origin before the local items go out alone.
 const EDIT_WAIT_MS = 1000;
+// Longest a hook waits for the platform to take a state change before moving on.
+const STATE_WAIT_MS = 800;
 const STALE_LIST_MAX = 20;
 // Harnesses that feed the nudge back as a user prompt (Cursor) match on this to keep it out of the capture.
 export const NUDGE_PREFIX = "Meshpoint checkpoint due";
@@ -295,6 +297,22 @@ export class Tap {
     }
   }
 
+  // What the agent is doing now, for its teammates: working, idle or blocked. Sent once per change
+  // (the last state reported is kept per session on disk) and never waited on for long. A state the
+  // platform did not take in time is sent again at the next event.
+  async state(state: PresenceState): Promise<void> {
+    if (this.deps.checkpoints.presenceState(this.deps.session) === state) return;
+    try {
+      const sent = await Promise.race([
+        this.client(this.repo.branch).setState(state).then(() => true),
+        new Promise<boolean>((resolve) => setTimeout(() => resolve(false), STATE_WAIT_MS)),
+      ]);
+      if (sent) this.deps.checkpoints.markPresence(this.deps.session, state);
+    } catch {
+      // A broken mesh never breaks the harness.
+    }
+  }
+
   // Session end and pre-compaction: send whatever is spooled now.
   async end(): Promise<void> {
     await this.timed("end", async () => ({ out: undefined, reached: await this.flush(true) }));
@@ -470,6 +488,12 @@ export function principlesLines(markdown: string): string[] {
 // `changed` holds the suspect items whose quoted line changed: they join the stale list, after the
 // items whose quote is gone, since a bare `?` goes unread. Items the platform demoted because their
 // change was reverted join it last, with the platform's reason, where this checkout reached no verdict.
+// "working, " / "idle, " / "blocked on a permission prompt, "; nothing for a row without a state.
+function stateWord(state: PresenceState | undefined): string {
+  if (!state) return "";
+  return state === "blocked" ? "blocked on a permission prompt, " : `${state}, `;
+}
+
 export function renderInject(repo: RepoContext, recall: RecallWithPrinciples, presence: Presence[], now: number, verdicts: ReadonlyMap<string, Verdict> = new Map(), committed: CommittedConventions | null = null, stats?: InjectStats, principlesFile: string | null = null, notes: Readonly<Record<string, string>> = {}, changed: ReadonlySet<string> = new Set()): string {
   const principles = recall.principles ?? null;
   if (recall.items.length === 0 && !recall.checkpoint && presence.length === 0 && !principles) return "";
@@ -488,7 +512,7 @@ export function renderInject(repo: RepoContext, recall: RecallWithPrinciples, pr
   lines.push("", PRECEDENCE_LINE);
   if (presence.length > 0) {
     lines.push("", "## Teammates active now");
-    for (const p of presence) lines.push(`- ${p.user} (${p.agent}, ${age(now - p.updated_at)})${p.paths.length ? `: ${p.paths.join(", ")}` : ""}`);
+    for (const p of presence) lines.push(`- ${p.user} (${p.agent}, ${stateWord(p.state)}${age(now - p.updated_at)})${p.paths.length ? `: ${p.paths.join(", ")}` : ""}`);
   }
   if (recall.checkpoint) {
     lines.push("", `## Last checkpoint (${age(now - recall.checkpoint.created_at)})`, recall.checkpoint.body);

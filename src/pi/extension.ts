@@ -55,7 +55,7 @@ export interface PiApi {
   on<E extends keyof PiEvents>(event: E, handler: (event: PiEvents[E][0], ctx: PiContext) => PiEvents[E][1] | Promise<PiEvents[E][1]>): unknown;
 }
 
-export type TapLike = Pick<Tap, "start" | "user" | "assistant" | "nudge" | "end" | "edit">;
+export type TapLike = Pick<Tap, "start" | "user" | "assistant" | "nudge" | "end" | "edit" | "state">;
 
 export interface PiExtensionDeps {
   open?: (session: string, cwd: string, harness?: string) => Promise<TapLike | null>;
@@ -122,6 +122,7 @@ export function meshpointExtension(pi: PiApi, deps: PiExtensionDeps = {}): void 
   pi.on("before_agent_start", (event) =>
     quiet(async () => {
       if (!tap || event.messageType !== "user") return undefined;
+      await tap.state("working");
       await tap.user(event.prompt);
       const start = inject ? await inject : "";
       inject = null;
@@ -159,6 +160,7 @@ export function meshpointExtension(pi: PiApi, deps: PiExtensionDeps = {}): void 
   pi.on("agent_before_settle", (event) =>
     quiet(async () => {
       if (!tap) return undefined;
+      await tap.state("idle");
       const text = texts.join("\n\n");
       const touched = [...new Set(paths)];
       texts = [];

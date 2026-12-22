@@ -144,6 +144,22 @@ describe("claude code tap", () => {
     expect(out.hookSpecificOutput.additionalContext).toContain("- d1 [decision] Use KV: edge speed");
   });
 
+  it("reports the live state once per change: working at the prompt, blocked at a permission prompt, idle at stop", async () => {
+    const d = deps();
+    const states = () => calls.filter((c) => c.method === "POST" && c.url.includes("/v1/presence")).map((c) => (c.body as { state?: string; paths?: unknown }).state);
+    await runClaudeCodeTap(payload("UserPromptSubmit", { prompt: "go" }), d);
+    await runClaudeCodeTap(payload("PreToolUse", { tool_name: "Edit", tool_input: { file_path: "/repo/src/a.ts" } }), d);
+    expect(states()).toEqual(["working"]);
+    expect(calls.find((c) => c.method === "POST" && c.url.includes("/v1/presence"))!.body).toEqual({ project: "github.com--acme--web", branch: "master", state: "working" });
+    await runClaudeCodeTap(payload("Notification", { notification_type: "permission_prompt" }), d);
+    await runClaudeCodeTap(payload("Notification", { notification_type: "auth_success" }), d);
+    await runClaudeCodeTap(payload("Stop"), d);
+    expect(states()).toEqual(["working", "blocked", "idle"]);
+    // A new process for the same session knows the last state and stays quiet.
+    await runClaudeCodeTap(payload("Stop"), deps());
+    expect(states()).toEqual(["working", "blocked", "idle"]);
+  });
+
   it("renders the session-start inject from recall and presence", async () => {
     const out = JSON.parse(await runClaudeCodeTap(payload("SessionStart", { source: "startup" }), deps()));
     const text: string = out.hookSpecificOutput.additionalContext;

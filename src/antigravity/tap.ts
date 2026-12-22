@@ -125,6 +125,7 @@ export async function runAntigravityTap(payload: AntigravityHookPayload, deps: A
     case "SessionStart":
       return recall();
     case "PreInvocation": {
+      await tap.state("working");
       // invocationNum is 0-indexed: 0 is the first model call of an execution (one user prompt).
       if ((payload.invocationNum ?? 0) !== 0) return "{}";
       const recalled = conversations.read(conversation).recalled;
@@ -145,6 +146,7 @@ export async function runAntigravityTap(payload: AntigravityHookPayload, deps: A
       const entries = transcript();
       const turn = lastAssistantTurn(entries);
       await tap.assistant(turn?.text ?? "", turn?.paths ?? []);
+      await tap.state("idle");
       // Never "continue": its reason lands in the conversation where the user reads it.
       // There is no session-end event; fullyIdle means the agent and its background tasks are done.
       if (payload.fullyIdle === true) await tap.end();
