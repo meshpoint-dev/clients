@@ -3,10 +3,15 @@ import path from "node:path";
 
 // Hook processes live for one event, so turns are batched on disk: one JSONL file per harness
 // session, sent once the oldest line is older than FLUSH_AFTER_MS or the session ends.
+import type { TurnCommit } from "@meshpoint/sdk";
+
 export interface SpooledTurn {
   branch: string;
   body: string;
   paths?: string[];
+  // Identifiers the turn declared in those files, and the commit it ran, for the change notice.
+  symbols?: string[];
+  commit?: TurnCommit;
   at: number;
 }
 

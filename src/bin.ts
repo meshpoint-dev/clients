@@ -33,6 +33,7 @@ import { claimItems, releaseItems, renderClaimReceipt, renderWho, whoPath, blame
 import { ackInbox, InboxLog, listInbox, listMembers, renderInbox, renderMembers, renderSendResult, sendMessage } from "./inbox.js";
 import { executeHandoff, findTranscript, Handoffs, renderHandoff, renderNow, renderTaken, takeHandoff, type ArmMark } from "./handoff.js";
 import { spawnHandoffProcess } from "./handoff-process.js";
+import { liveTestEvidence } from "./changes.js";
 import { clearRex, notifyRex, rexPane } from "./rex.js";
 import { hostname } from "node:os";
 import { createInterface } from "node:readline";
@@ -244,6 +245,14 @@ ${IMPORT_USAGE}  tap claude-code | codex | cursor | antigravity [<event>] | open
 
 
 const TAP_HARNESSES = new Set(["claude-code", "codex", "cursor", "antigravity", "openclaw", "kiro"]);
+
+function readOrNull(file: string): string | null {
+  try {
+    return readFileSync(file, "utf8");
+  } catch {
+    return null;
+  }
+}
 
 function machineLabel(config: Config): string {
   return config.machine ?? hostname();
@@ -706,7 +715,7 @@ async function main(argv: string[]): Promise<number> {
         drafts = gated.drafts;
         for (const g of gated.gates) console.error(renderGate(g));
       }
-      const out = await withAuth(config, (c) => putItems(drafts, { config: c, repo, checkpoints: new Checkpoints(stateDir()), touched: new Touched(stateDir()) }));
+      const out = await withAuth(config, (c) => putItems(drafts, { config: c, repo, checkpoints: new Checkpoints(stateDir()), touched: new Touched(stateDir()), evidence: () => liveTestEvidence(repo.root, stateDir(), readOrNull) }));
       for (const m of out.missing) console.error(`ref not found: ${m}`);
       // --claim holds the todo and status items just written for this session, in the same step.
       const toHold = claim ? out.items.filter((i) => i.kind === "todo" || i.kind === "status").map((i) => i.id) : [];

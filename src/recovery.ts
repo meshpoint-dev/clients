@@ -1,4 +1,5 @@
 import type { TranscriptEntry } from "./claude-code/transcript.js";
+import { TEST_COMMAND } from "./changes.js";
 import { detectCorrections } from "./corrections.js";
 
 // What a compaction summary drops and a session needs back: the mechanical, recurring details of
@@ -11,7 +12,6 @@ const FILES_MAX = 15;
 const COMMANDS_MAX = 8;
 const CORRECTIONS_MAX = 5;
 const COMMAND_CHARS = 100;
-const TEST_COMMAND = /\b(?:vitest|jest|pytest|mocha|cargo test|go test|npm (?:run )?(?:test|check|lint|typecheck)|pnpm (?:run )?(?:test|check|lint)|yarn (?:run )?(?:test|check|lint)|bun test|make (?:test|check)|tsc\b|eslint|ruff|mypy|rspec|phpunit|dotnet test|mvn (?:test|verify)|gradle test)\b/;
 
 export function renderRecovery(entries: readonly TranscriptEntry[], relative: (p: string) => string | null): string {
   const files: string[] = [];

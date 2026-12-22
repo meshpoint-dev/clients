@@ -139,6 +139,21 @@ describe("items put", () => {
     await expect(putItems([{ kind: "decision", title: "t", body: "b", supersedes: ["zz"] }], deps)).rejects.toThrow(/no item on master/);
   });
 
+  it("attaches the live session's test evidence to status items written without --evidence", async () => {
+    const calls: Array<{ body: { items: Array<{ kind: string; evidence?: string }> } }> = [];
+    const fetchImpl = async (_input: string | URL | Request, init?: RequestInit) => {
+      calls.push({ body: JSON.parse(init!.body as string) });
+      return Response.json({ count: 2, superseded: 0, superseded_ids: [] });
+    };
+    const deps = { config: { baseUrl: "https://api.test", token: "tok" }, repo: { project: "p", branch: "master", root: "/repo" }, fetch: fetchImpl as unknown as typeof fetch, checkpoints: new Checkpoints(dir), exists: () => false, sha: () => "", evidence: () => "npm test -> 246 passed (14:02)" };
+    await putItems([{ kind: "status", title: "refresh done", body: "x" }, { kind: "decision", title: "d", body: "y" }], deps);
+    expect(calls[0]?.body.items.map((i) => [i.kind, i.evidence])).toEqual([["status", "npm test -> 246 passed (14:02)"], ["decision", undefined]]);
+    await putItems([{ kind: "status", title: "s", body: "x", evidence: "manual" }], deps);
+    expect(calls[1]?.body.items[0]?.evidence).toBe("manual");
+    await putItems([{ kind: "status", title: "s", body: "x" }], { ...deps, evidence: () => null });
+    expect(calls[2]?.body.items[0]).not.toHaveProperty("evidence");
+  });
+
   it("posts items with fresh ids and records the branch checkpoint", async () => {
     const calls: { url: string; body: any }[] = [];
     const fetchImpl = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {

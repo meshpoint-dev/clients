@@ -24,11 +24,24 @@ describe("codex transcript", () => {
     const entries = parseCodexTranscript(rollout);
     expect(entries.map((e) => [e.role, e.text, e.paths])).toEqual([
       ["user", "fix the bug", []],
+      ["assistant", "", []],
       ["assistant", "", ["src/a.ts"]],
       ["assistant", "Fixed in a.ts.", []],
     ]);
+    expect(entries[1]).toMatchObject({ commands: ["sed -n 1,5p src/a.ts"] });
     expect(entries[0]?.at).toBe(Date.parse("2026-11-06T10:00:01.000Z"));
     expect(lastAssistantTurn(entries)).toEqual({ text: "Fixed in a.ts.", paths: ["src/a.ts"] });
+  });
+
+  it("reads shell commands with their output and the symbols a patch declares", () => {
+    const jsonl = [
+      line({ type: "response_item", timestamp: "2026-11-06T10:00:03.000Z", payload: { type: "function_call", name: "shell", call_id: "c1", arguments: line({ command: ["bash", "-lc", "npm test"] }) } }),
+      line({ type: "response_item", timestamp: "2026-11-06T10:00:04.000Z", payload: { type: "function_call_output", call_id: "c1", output: line({ output: "Tests: 3 failed, 240 passed", metadata: { exit_code: 1 } }) } }),
+      line({ type: "response_item", timestamp: "2026-11-06T10:00:05.000Z", payload: { type: "function_call", name: "apply_patch", arguments: line({ input: "*** Begin Patch\n*** Update File: src/a.ts\n@@\n-const RETRY_BUDGET = 3;\n+export function retryBudget() { return 3; }\n*** End Patch" }) } }),
+    ].join("\n");
+    const entries = parseCodexTranscript(jsonl);
+    expect(entries[0]).toMatchObject({ commands: ["npm test"], runs: [{ command: "npm test", result: "3 failed, 240 passed" }] });
+    expect(entries[1]).toMatchObject({ paths: ["src/a.ts"], symbols: ["RETRY_BUDGET", "retryBudget"] });
   });
 });
 

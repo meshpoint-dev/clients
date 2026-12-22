@@ -356,6 +356,30 @@ describe("claude code tap", () => {
     expect(await runClaudeCodeTap(payload("UserPromptSubmit", { prompt: "again" }), d)).toBe("{}");
   });
 
+  it("sends the symbols a reply declared and the commit it ran with the captured turn", async () => {
+    const transcript = [
+      JSON.stringify({ type: "user", message: { content: "rename it" } }),
+      JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", id: "e1", name: "Edit", input: { file_path: "/repo/src/retry.ts", old_string: "const RETRY_BUDGET = 3;", new_string: "export function retryBudget() { return 3; }" } }] } }),
+      JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", id: "b1", name: "Bash", input: { command: "git commit -am 'move retry budget'" } }] } }),
+      JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "Moved." }] } }),
+    ].join("\n");
+    const local = { verify: () => new Map(), instructionFiles: () => [], head: () => ({ sha: "c".repeat(40), subject: "move retry budget" }) };
+    const d = deps({ readTranscript: () => transcript, local: () => local });
+    await runClaudeCodeTap(payload("Stop"), d);
+    clock += FLUSH_AFTER_MS;
+    await runClaudeCodeTap(payload("UserPromptSubmit", { prompt: "next" }), d);
+    const capture = calls.find((c) => c.url.includes("/v1/capture"));
+    expect(capture?.body.turns[0]).toMatchObject({ body: "[assistant] Moved.", paths: ["src/retry.ts"], symbols: ["RETRY_BUDGET", "retryBudget"], commit: { sha: "c".repeat(40), subject: "move retry budget" } });
+    // A reply that edits nothing carries no symbols; one that commits nothing carries no commit.
+    const quiet = deps({ readTranscript: () => replies(1), local: () => local });
+    await runClaudeCodeTap(payload("Stop"), quiet);
+    clock += FLUSH_AFTER_MS;
+    await runClaudeCodeTap(payload("UserPromptSubmit", { prompt: "next" }), quiet);
+    const plain = calls.filter((c) => c.url.includes("/v1/capture")).at(-1);
+    expect(plain?.body.turns[0]).not.toHaveProperty("symbols");
+    expect(plain?.body.turns[0]).not.toHaveProperty("commit");
+  });
+
   it("spools prompt and reply turns and sends them once the spool is 60s old", async () => {
     const d = deps();
     expect(await runClaudeCodeTap(payload("UserPromptSubmit", { prompt: "add tests" }), d)).toBe("{}");

@@ -221,6 +221,8 @@ export interface PutDeps extends ItemDeps {
   // Files edited on the branch since the last checkpoint ride along as the items' paths.
   touched?: Touched;
   now?: () => number;
+  // The live session's last test run, attached to status items written without --evidence.
+  evidence?: () => string | null;
 }
 
 // What one write sent, for the receipt: the agent reads back what it stored, where, and with
@@ -272,8 +274,9 @@ export async function putItems(drafts: ItemDraft[], deps: PutDeps): Promise<PutO
   const exists = deps.exists ?? ((abs: string) => readWorkingTree(abs) !== null);
   const read = deps.read ?? readWorkingTree;
   const items: ItemInput[] = [];
+  const proof = !org && drafts.some((d) => d.kind === "status" && !d.evidence) ? (deps.evidence?.() ?? null) : null;
   for (const d of drafts) {
-    const { supersedes: prefixes, anchors: given, ...rest } = d;
+    const { supersedes: prefixes, anchors: given, ...rest } = proof && d.kind === "status" && !d.evidence ? { ...d, evidence: proof } : d;
     const text = `${d.title}\n${d.body}`;
     const found = org ? { refs: [], missing: [] } : extractRefs(text, root, deps.exists);
     for (const m of found.missing) missing.add(m);

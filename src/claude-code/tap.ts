@@ -9,7 +9,7 @@ import type { SessionCache } from "../context.js";
 import type { Spool } from "../spool.js";
 import { Tap, type LocalChecks } from "../tap.js";
 import type { Touched } from "../touched.js";
-import { lastAssistantTurn, parseTranscript as parseClaudeCodeTranscript, type TranscriptEntry } from "./transcript.js";
+import { lastAssistantTurn, lastTurnExtras, parseTranscript as parseClaudeCodeTranscript, type TranscriptEntry } from "./transcript.js";
 
 export { renderInject } from "../tap.js";
 
@@ -205,7 +205,7 @@ export async function runClaudeCodeTap(payload: HookPayload, deps: TapDeps): Pro
     case "Stop": {
       const entries = transcript();
       const turn = lastAssistantTurn(entries);
-      await tap.assistant(turn?.text ?? "", turn?.paths ?? []);
+      await tap.assistant(turn?.text ?? "", turn?.paths ?? [], lastTurnExtras(entries));
       await tap.state("idle");
       tap.settle();
       return "{}";

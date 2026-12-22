@@ -59,6 +59,14 @@ describe("edit context", () => {
     expect(renderEditNotice("src/a.ts", [], [{ ...working, state: "idle", updated_at: now - 120_000 }], now)).toContain("- alice's codex edited this file 2m ago on feature/x.");
   });
 
+  it("says who changed the file and moved on, after presence and before the items", () => {
+    const now = 1_700_000_000_000;
+    const change = { agent: "codex", user: "bob", branch: "feature/y", path: "src/a.ts", symbols: ["parseToken"], at: now - 720_000, status: "retry budget moved to config" };
+    const text = renderEditNotice("src/a.ts", [], [], now, [], new Map(), null, [change]);
+    expect(text.split("\n")).toEqual(["Meshpoint, src/a.ts:", '- bob\'s codex changed `parseToken` in this file 12m ago on feature/y (status: "retry budget moved to config"; not committed); read the current shape before relying on what you remember of it.']);
+    expect(renderEditNotice("src/a.ts", [], [], now, [], new Map(), null, [])).toBe("");
+  });
+
   it("leads with a teammate's claim on the file, and says how long it has left", () => {
     const now = 1_700_000_000_000;
     const claim = { item_id: "t1aaaaaa", title: "Move retry budget to config", kind: "todo" as const, user: "alice", agent: "claude-code", session: "s1", branch: "feature/retry", started_at: now - 25 * 60_000, renewed_at: now - 3 * 60_000, paths: ["src/a.ts"], lapses_at: now + 117 * 60_000, block: false };

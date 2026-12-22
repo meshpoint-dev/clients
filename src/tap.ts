@@ -1,5 +1,5 @@
 import path from "node:path";
-import { isExpired, MeshpointClient, MeshpointError, redact, type Claim, type ClaimNotice, type HookStats, type Item, type Message, type Presence, type PresenceState, type RecallResponse } from "@meshpoint/sdk";
+import { isExpired, MeshpointClient, MeshpointError, redact, type Claim, type ClaimNotice, type HookStats, type Item, type Message, type Presence, type PresenceState, type RecallResponse , type TurnCommit } from "@meshpoint/sdk";
 import { committedConventions, committedPrinciples, ORG_END, ORG_START, type CommittedConventions } from "./agents-md.js";
 import { evaluateChecks, renderViolation, type Violation } from "./checks.js";
 import { CHECKPOINT_CHARS, CHECKPOINT_TURNS, type Checkpoints } from "./checkpoints.js";
@@ -12,6 +12,7 @@ import { sourceTag, renderClaimBlock, budgetLine, detailsOf, instructionFiles, i
 import { shortId } from "./items.js";
 import { INBOX_CHECK_MS, INBOX_WAIT_MS, renderMessages, SOCKET_RETRY_MS, type InboxLog } from "./inbox.js";
 import { renderFrozen, type Handoffs } from "./handoff.js";
+import { commitOf } from "./changes.js";
 import { renderRecovery } from "./recovery.js";
 import { directDependencies } from "./lockfile.js";
 import type { Spool, SpooledTurn } from "./spool.js";
@@ -29,6 +30,8 @@ export interface LocalChecks {
   committedConventions?(): CommittedConventions | null;
   // The file that already holds the organization's team principles block, or null.
   committedPrinciples?(): string | null;
+  // HEAD as sha and subject, for a turn that ran a commit.
+  head?(): TurnCommit | undefined;
 }
 
 export function localChecks(root: string, harness?: string): LocalChecks {
@@ -39,6 +42,7 @@ export function localChecks(root: string, harness?: string): LocalChecks {
     instructionTokens: () => instructionTokens(root, instructionFiles(git)),
     committedConventions: () => (harness ? committedConventions(root, harness) : null),
     committedPrinciples: () => (harness ? committedPrinciples(root, harness) : null),
+    head: () => commitOf(git(["rev-parse", "HEAD"]), git(["log", "-1", "--format=%s"])),
   };
 }
 
@@ -281,7 +285,7 @@ export class Tap {
     // with the reason: the edit is the moment to fix or confirm them.
     const stale = cached ? staleForFile(cached.items, details, rel) : [];
     const items = [...stale, ...own, ...fetched.filter((i) => i.from_project || i.pending)];
-    return { out: renderEditNotice(rel, items, ctx?.presence ?? [], this.now(), warnings, details, claim), reached: ctx !== null, items: items.length, ids: items.map((i) => i.id), claim };
+    return { out: renderEditNotice(rel, items, ctx?.presence ?? [], this.now(), warnings, details, claim, ctx?.changes ?? []), reached: ctx !== null, items: items.length, ids: items.map((i) => i.id), claim };
   }
 
   async user(prompt: string): Promise<void> {
@@ -293,10 +297,11 @@ export class Tap {
 
   // One piece of the agent's reply. Counts as a reply toward the next checkpoint unless the harness
   // says it is a later part of a reply already counted (`reply: false`).
-  async assistant(text: string, paths: string[] = [], opts: { reply?: boolean } = {}): Promise<void> {
+  async assistant(text: string, paths: string[] = [], opts: { reply?: boolean; symbols?: string[]; committed?: boolean } = {}): Promise<void> {
     if (opts.reply !== false) this.deps.checkpoints.markReply(this.deps.session, this.now());
     await this.timed("reply", async () => {
-      if (text || paths.length > 0) this.spoolTurn(`[assistant] ${text}`, paths);
+      const commit = opts.committed ? this.deps.local?.head?.() : undefined;
+      if (text || paths.length > 0 || commit) this.spoolTurn(`[assistant] ${text}`, paths, opts.symbols, commit);
       this.deps.touched?.append(this.repo.project, this.repo.branch, this.relativeAll(paths), this.now());
       return { out: undefined, reached: await this.flush(false) };
     });
@@ -567,9 +572,9 @@ export class Tap {
 
   // Credentials are masked before the turn touches the spool file, so nothing on disk or on the
   // wire holds them. The SDK masks again on send for callers that bypass the spool.
-  private spoolTurn(body: string, paths: string[] = []): void {
+  private spoolTurn(body: string, paths: string[] = [], symbols: string[] = [], commit?: TurnCommit): void {
     const rel = this.relativeAll(paths);
-    const turn: SpooledTurn = { branch: this.repo.branch, body: redact(body), at: this.now(), ...(rel.length ? { paths: rel } : {}) };
+    const turn: SpooledTurn = { branch: this.repo.branch, body: redact(body), at: this.now(), ...(rel.length ? { paths: rel } : {}), ...(rel.length && symbols.length ? { symbols } : {}), ...(commit ? { commit } : {}) };
     this.deps.spool.append(this.deps.session, turn);
   }
 
@@ -588,7 +593,7 @@ export class Tap {
       let pending = hooks && hooks.length > 0 ? hooks : undefined;
       for (const [branch, batch] of byBranch) {
         const c = this.client(branch, note);
-        for (const t of batch) c.capture({ body: t.body, at: t.at, ...(t.paths ? { paths: t.paths } : {}) });
+        for (const t of batch) c.capture({ body: t.body, at: t.at, ...(t.paths ? { paths: t.paths } : {}), ...(t.symbols ? { symbols: t.symbols } : {}), ...(t.commit ? { commit: t.commit } : {}) });
         if (pending) {
           c.hooks(pending);
           pending = undefined;
@@ -743,7 +748,7 @@ export function renderInject(repo: RepoContext, recall: RecallWithPrinciples, pr
     if (inFile > 0) legend.push(`${inFile} convention${inFile === 1 ? " is" : "s are"} in ${committed!.file}`);
     if (live.some((i) => i.source === "peer")) legend.push("peer marks what a teammate said, not verified by the writer: check it before relying on it");
     lines.push("", `## Team knowledge (${own.length > 0 ? `${own.length}; ` : ""}${legend.join("; ")})`);
-    for (const i of own) lines.push(`- ${shortId(i.id)}${isSuspect(i, verdicts) ? "?" : ""} [${i.kind}${sourceTag(i)}] ${i.title}: ${i.body}${i.claim_note ? ` (last ${i.claim_note})` : ""}`);
+    for (const i of own) lines.push(`- ${shortId(i.id)}${isSuspect(i, verdicts) ? "?" : ""} [${i.kind}${sourceTag(i)}] ${i.title}: ${i.body}${evidenceSuffix(i)}${i.claim_note ? ` (last ${i.claim_note})` : ""}`);
   }
   if (stale.length > 0) {
     lines.push("", "## Possibly stale (what each quotes is gone from this checkout, the line holding it changed, or the change it was written on was reverted; verify, then confirm, retract or rewrite)");
@@ -753,6 +758,11 @@ export function renderInject(repo: RepoContext, recall: RecallWithPrinciples, pr
     }
   }
   return lines.join("\n");
+}
+
+// A status that says done carries its proof: the test command and what it showed.
+function evidenceSuffix(i: Item): string {
+  return i.evidence && (i.kind === "status" || i.kind === "todo") ? ` (evidence: ${i.evidence})` : "";
 }
 
 // Rules first, then what bites, then what was decided, then where the work stands. The first lines
