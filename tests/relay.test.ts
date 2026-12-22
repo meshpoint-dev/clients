@@ -22,6 +22,7 @@ import {
   relayState,
   renderRelayStatus,
   serviceFile,
+  systemctlEnv,
   systemdUnitText,
   uninstallRelay,
   type ClaudeSession,
@@ -326,6 +327,15 @@ describe("service install and doctor", () => {
     expect(readFileSync(mac.file, "utf8")).toBe(launchdPlistText("/opt/node", "/lib/bin.js", home));
     expect(run.mock.calls.at(-1)![1]).toEqual(["bootstrap", "gui/501", mac.file]);
     expect(() => installRelay({ platform: "win32", home, run })).toThrow(/Linux/);
+  });
+
+  it("points systemctl at the user's real runtime directory when a multiplexer moved XDG_RUNTIME_DIR", () => {
+    const base = { XDG_RUNTIME_DIR: "/run/rex", HOME: "/home/u" };
+    expect(systemctlEnv(1000, base, (p) => p === "/run/user/1000/bus")).toEqual({ XDG_RUNTIME_DIR: "/run/user/1000", DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/1000/bus", HOME: "/home/u" });
+    expect(systemctlEnv(1000, base, () => false)).toBe(base);
+    const run = vi.fn((_cmd: string, _args: string[], _env?: NodeJS.ProcessEnv) => "");
+    installRelay({ platform: "linux", home: path.join(dir, "h2"), node: "/n", bin: "/b", run, uid: 1000 });
+    expect(run.mock.calls[0]![2]).toBeDefined();
   });
 
   it("reports absent, running and stopped from the status file", () => {

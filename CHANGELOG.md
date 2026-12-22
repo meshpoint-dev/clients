@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.55.1
+
+`meshpoint relay install` and `uninstall` run `systemctl --user` against the user's real runtime directory (`/run/user/<uid>`) when its bus socket is there. A terminal multiplexer that sets `XDG_RUNTIME_DIR` to its own directory (Rex) otherwise left systemctl without a user bus, so the unit was written but never started. The unit's `ExecStart` now names the CLI's entry file itself rather than the `bin/` symlink (2026-12-22).
+
 ## 1.55.0
 
 Relay. `meshpoint relay install` starts a user service (a systemd user unit on Linux, a launchd agent on macOS) that holds one inbox socket per live Claude Code session on the machine and writes each message into that session's own messaging socket: a working agent reads it between tool calls, and a handoff offer wakes an idle session so the agent relays it at once (and may run `meshpoint take <id> --yes` itself when the user said yes to taking handoffs earlier in the session). A plain message to an idle session is not pushed; the relay keeps it under `~/.local/state/meshpoint/relay/pending/` and the next hook in that checkout injects it, throttle or not, so nobody's idle agent starts a turn over a note. In Rex the pane shows a waiting offer or held message as a question (OSC 7501, `id=meshpoint`) and the mark clears when the session is busy again, on `meshpoint take` or `meshpoint inbox ack`. Discovery needs nothing from the hooks: Claude Code publishes every interactive session in `~/.claude/sessions/<pid>.json` (session id, checkout, socket path, busy or idle) with the socket's token beside it. A failed socket write falls back to the hooks too. `relay status` and `meshpoint doctor` report running, stopped or absent; `relay uninstall` removes the service; `connect` never installs it. Without a relay the hooks deliver as before. Claude Code only in this release (2026-12-22).

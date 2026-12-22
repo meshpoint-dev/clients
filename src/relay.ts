@@ -9,7 +9,7 @@
 // optional `{"type":"auth","token"}` line, then `{"type":"user","message":{"role":"user","content"}}`,
 // which Claude Code shows as a message from another session.
 import { execFileSync } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, rmSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 import net from "node:net";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -507,14 +507,23 @@ export function launchdPlistText(node: string, bin: string, home: string): strin
   ].join("\n");
 }
 
-export type Runner = (cmd: string, args: string[]) => string | null;
+export type Runner = (cmd: string, args: string[], env?: NodeJS.ProcessEnv) => string | null;
 
-export function defaultRunner(cmd: string, args: string[]): string | null {
+export function defaultRunner(cmd: string, args: string[], env: NodeJS.ProcessEnv = process.env): string | null {
   try {
-    return execFileSync(cmd, args, { stdio: ["ignore", "pipe", "ignore"], timeout: 20_000 }).toString();
+    return execFileSync(cmd, args, { stdio: ["ignore", "pipe", "ignore"], timeout: 20_000, env }).toString();
   } catch {
     return null;
   }
+}
+
+// `systemctl --user` finds the user manager through `$XDG_RUNTIME_DIR/bus`. A terminal multiplexer
+// (Rex sets XDG_RUNTIME_DIR to its own directory) moves that variable, so systemctl is pointed at
+// the user's real runtime directory when its bus socket is there.
+export function systemctlEnv(uid: number, base: NodeJS.ProcessEnv = process.env, exists: (p: string) => boolean = existsSync): NodeJS.ProcessEnv {
+  const runtime = `/run/user/${uid}`;
+  if (!exists(path.join(runtime, "bus"))) return base;
+  return { ...base, XDG_RUNTIME_DIR: runtime, DBUS_SESSION_BUS_ADDRESS: `unix:path=${runtime}/bus` };
 }
 
 export interface InstallOptions {
@@ -534,33 +543,47 @@ export function installRelay(opts: InstallOptions = {}): { file: string; started
   const platform = opts.platform ?? process.platform;
   const home = opts.home ?? homedir();
   const node = opts.node ?? process.execPath;
-  const bin = opts.bin ?? process.argv[1]!;
+  const bin = opts.bin ?? realBin();
   const run = opts.run ?? defaultRunner;
+  const uid = opts.uid ?? process.getuid?.() ?? 1000;
   const file = serviceFile(platform, home);
   mkdirSync(path.dirname(file), { recursive: true });
   if (platform === "darwin") {
     writeFileSync(file, launchdPlistText(node, bin, home));
-    const domain = `gui/${opts.uid ?? process.getuid?.() ?? 501}`;
+    const domain = `gui/${uid}`;
     run("launchctl", ["bootout", `${domain}/${LAUNCHD_LABEL}`]);
     const ok = run("launchctl", ["bootstrap", domain, file]) !== null;
     return { file, started: ok, detail: ok ? "launchd agent loaded" : "written, but launchctl bootstrap failed; run it by hand" };
   }
   if (platform !== "linux") throw new Error("meshpoint relay install supports Linux (systemd user units) and macOS (launchd agents)");
   writeFileSync(file, systemdUnitText(node, bin));
-  const reload = run("systemctl", ["--user", "daemon-reload"]) !== null;
-  const ok = reload && run("systemctl", ["--user", "enable", "--now", SYSTEMD_UNIT]) !== null;
-  return { file, started: ok, detail: ok ? "systemd user unit enabled and started" : "written, but systemctl --user failed; is a user session bus running?" };
+  const env = systemctlEnv(uid);
+  const reload = run("systemctl", ["--user", "daemon-reload"], env) !== null;
+  const ok = reload && run("systemctl", ["--user", "enable", "--now", SYSTEMD_UNIT], env) !== null;
+  return { file, started: ok, detail: ok ? "systemd user unit enabled and started" : `written, but systemctl --user failed; is the user manager running (no bus at /run/user/${uid}/bus)?` };
+}
+
+// The CLI's own entry file, through the symlink npm installs under bin/.
+function realBin(): string {
+  const argv = process.argv[1]!;
+  try {
+    return realpathSync(argv);
+  } catch {
+    return argv;
+  }
 }
 
 export function uninstallRelay(opts: InstallOptions = {}): { file: string; removed: boolean } {
   const platform = opts.platform ?? process.platform;
   const home = opts.home ?? homedir();
   const run = opts.run ?? defaultRunner;
+  const uid = opts.uid ?? process.getuid?.() ?? 1000;
   const file = serviceFile(platform, home);
-  if (platform === "darwin") run("launchctl", ["bootout", `gui/${opts.uid ?? process.getuid?.() ?? 501}/${LAUNCHD_LABEL}`]);
-  else run("systemctl", ["--user", "disable", "--now", SYSTEMD_UNIT]);
+  const env = systemctlEnv(uid);
+  if (platform === "darwin") run("launchctl", ["bootout", `gui/${uid}/${LAUNCHD_LABEL}`]);
+  else run("systemctl", ["--user", "disable", "--now", SYSTEMD_UNIT], env);
   const removed = existsSync(file);
   rmSync(file, { force: true });
-  if (platform !== "darwin") run("systemctl", ["--user", "daemon-reload"]);
+  if (platform !== "darwin") run("systemctl", ["--user", "daemon-reload"], env);
   return { file, removed };
 }
