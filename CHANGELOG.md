@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.49.0
+
+Claims: who is working on what, before the edit. `meshpoint claim <id>` holds a todo or status item for this session (`--claim` on `items put` holds the items just written); the item text is the intent, its scope the files the item names plus the files the holder edits while it is live, renewed by presence and lapsing after two idle hours or when the item is retracted, superseded or its branch merges. A teammate's agent about to edit a file inside the claim reads "Claimed: alice's claude-code is working on … since …; lapses in …" in the edit notice; where the project blocks claims (Pro), Claude Code denies the edit with that reason and a retry on the same file is denied too. Session start lists the live claims, and a lapsed or released claim leaves its note on the item ("last held by …"). `meshpoint release <id>` ends a claim (admins may release anyone's), `meshpoint who [<path>]` lists them; the skill and the MCP server (`meshpoint_claim`, `meshpoint_release`, `meshpoint_who`) know the commands. With the project's auto-claim setting on (Pro), the first edit of a session holds the branch's status item. sdk 1.28.0 (2026-12-21).
+
 ## 1.48.0
 
 Teammates see what an agent is doing, not only that it was here. Every tap reports the session's live state to the platform once per change: working at a prompt or tool call, idle when the reply ends, and in Claude Code blocked when a permission prompt waits (new `Notification` hook; run `meshpoint connect claude-code` again to add it). The edit notice reads the state: "alice's codex is editing this file now on feature/x" within a minute of her last touch, "edited 4m ago on feature/x and is still working there" after, "and is waiting on a permission prompt" when blocked, plain "edited 4m ago" when idle. The session-start teammates list carries the state too (sdk 1.27.0 `Presence.state`, `since`) (2026-12-21).

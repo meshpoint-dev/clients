@@ -29,7 +29,7 @@ import { MeshpointError } from "@meshpoint/sdk";
 import { api, ApiError, canOpenBrowser, deviceLogin, freshConfig, login } from "./control.js";
 import { detectHarnesses, renderDetected } from "./detect.js";
 import { renderDoctor, runDoctor } from "./doctor.js";
-import { blameItem, branchItems, confirmItems, type ItemScope, meContext, orgContext, parseItemArgs, parseItems, putItems, renderBlame, renderReceipt, renderWhy, retractItems, upstreamContext, whyPath } from "./items.js";
+import { claimItems, releaseItems, renderClaimReceipt, renderWho, whoPath, blameItem, branchItems, confirmItems, type ItemScope, meContext, orgContext, parseItemArgs, parseItems, putItems, renderBlame, renderReceipt, renderWhy, retractItems, upstreamContext, whyPath } from "./items.js";
 import { importOffer } from "./import/offer.js";
 import { applyProposalFile, DEFAULT_SINCE_DAYS, importSessions } from "./import/run.js";
 import { AGENTS_FILE, exportConventions, exportOrgBlock, hasBlock, writeContext } from "./agents-md.js";
@@ -156,6 +156,12 @@ const USAGE = `meshpoint <command>
   items confirm <id>...                    confirm items on the current branch (counts toward their rank)
   why <path> [--json]                      the branch's items about one file: those that name it, then
                                            those written while it was being edited
+  claim [--session <id>] <id>...           hold todo or status items for this session: a teammate about
+                                           to edit a file they name hears who is on it and why; a claim
+                                           lapses after two idle hours or when the item is retracted or
+                                           superseded. --claim on items put holds the items just written
+  release <id>...                          end claims you hold (admins and owners may release anyone's)
+  who [<path>] [--json]                    the project's live claims, or those covering a file or folder
   blame <id> [--json]                      one item's provenance: who wrote it, from which agent, when, at
                                            which commit; refs, state, confirmations, check. Id may be a prefix
   check [--branch <name>] [--changed <ref>] [--json] [<path>...]
@@ -448,6 +454,31 @@ async function main(argv: string[]): Promise<number> {
       console.log(rest.includes("--json") ? JSON.stringify(item) : renderBlame(item));
       return 0;
     }
+    case "claim":
+    case "release": {
+      const ids = rest.filter((a, i) => !a.startsWith("--") && rest[i - 1] !== "--session");
+      if (ids.length === 0) throw new Error(`${cmd} needs an item id`);
+      const config = await requireConfig();
+      const repo = repoContext(process.cwd());
+      if (!repo) throw new Error("not inside a git repo with an origin remote");
+      if (cmd === "release") {
+        console.log(JSON.stringify(await withAuth(config, (c) => releaseItems(ids, { config: c, repo }))));
+        return 0;
+      }
+      const session = flag(rest, "--session");
+      const out = await withAuth(config, (c) => claimItems(ids, { config: c, repo }, session ? { session } : {}));
+      console.log(rest.includes("--json") ? JSON.stringify(out) : renderClaimReceipt(out));
+      return out.claimed.length === 0 && out.refused.length > 0 ? 1 : 0;
+    }
+    case "who": {
+      const target = rest.find((a) => !a.startsWith("--"));
+      const config = await requireConfig();
+      const repo = repoContext(process.cwd());
+      if (!repo) throw new Error("not inside a git repo with an origin remote");
+      const out = await withAuth(config, (c) => whoPath(target, { config: c, repo }));
+      console.log(rest.includes("--json") ? JSON.stringify(out) : renderWho(out));
+      return 0;
+    }
     case "items": {
       if (rest[0] !== "put" && rest[0] !== "retract" && rest[0] !== "confirm") throw new Error("items supports: put, retract, confirm");
       const config = await requireConfig();
@@ -482,8 +513,9 @@ async function main(argv: string[]): Promise<number> {
       }
       const file = flag(args, "--file");
       const anyway = args.includes("--block-anyway");
+      const claim = args.includes("--claim");
       // Flags of the command itself are not item arguments, wherever they stand.
-      const plain = args.filter((a) => a !== "--block-anyway" && a !== "--json");
+      const plain = args.filter((a) => a !== "--block-anyway" && a !== "--json" && a !== "--claim");
       let drafts = plain.includes("--item") ? parseItemArgs(plain.slice(1)) : parseItems(file ? readFileSync(file, "utf8") : await readStdin());
       // A blocking check is run over the checkout first; one the code already breaks widely is written as a warning.
       if (!anyway && drafts.some((d) => d.check?.block)) {
@@ -493,8 +525,11 @@ async function main(argv: string[]): Promise<number> {
       }
       const out = await withAuth(config, (c) => putItems(drafts, { config: c, repo, checkpoints: new Checkpoints(stateDir()), touched: new Touched(stateDir()) }));
       for (const m of out.missing) console.error(`ref not found: ${m}`);
+      // --claim holds the todo and status items just written for this session, in the same step.
+      const toHold = claim ? out.items.filter((i) => i.kind === "todo" || i.kind === "status").map((i) => i.id) : [];
+      const held = toHold.length > 0 ? await withAuth(config, (c) => claimItems(toHold, { config: c, repo })) : null;
       // The receipt is what the agent relays to the user; --json keeps the old machine-readable line.
-      console.log(asJson ? JSON.stringify({ ...out, project: repo.project, branch: repo.branch }) : renderReceipt(out, repo));
+      console.log(asJson ? JSON.stringify({ ...out, project: repo.project, branch: repo.branch, ...(held ? { claims: held } : {}) }) : [renderReceipt(out, repo), held ? renderClaimReceipt(held) : ""].filter(Boolean).join("\n"));
       return 0;
     }
     case "mcp": {

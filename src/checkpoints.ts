@@ -22,7 +22,7 @@ function safe(name: string): string {
 export class Checkpoints {
   constructor(private readonly dir: string) {}
 
-  private file(kind: "checkpoints" | "nudges" | "replies" | "presence", name: string): string {
+  private file(kind: "checkpoints" | "nudges" | "replies" | "presence" | "autoclaim" | "claimdeny", name: string): string {
     return path.join(this.dir, kind, `${safe(name)}.json`);
   }
 
@@ -55,6 +55,37 @@ export class Checkpoints {
     const file = this.file("presence", session);
     mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
     writeFileSync(file, `${JSON.stringify({ state })}\n`, { mode: 0o600 });
+  }
+
+  // Auto-claim is tried once per session, at its first edit.
+  autoClaimTried(session: string): boolean {
+    return this.readAt(this.file("autoclaim", session)) > 0;
+  }
+
+  markAutoClaim(session: string, at: number): void {
+    this.writeAt(this.file("autoclaim", session), at);
+  }
+
+  // Files whose edit a teammate's claim denied this session: the next edit of one asks the origin
+  // again instead of trusting the once-per-file notice gate, so a retry is denied too.
+  claimDenied(session: string, rel: string): boolean {
+    return this.deniedFiles(session).includes(rel);
+  }
+
+  markClaimDenied(session: string, rel: string): void {
+    const files = new Set([...this.deniedFiles(session), rel]);
+    const file = this.file("claimdeny", session);
+    mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+    writeFileSync(file, `${JSON.stringify({ files: [...files] })}\n`, { mode: 0o600 });
+  }
+
+  private deniedFiles(session: string): string[] {
+    try {
+      const v = (JSON.parse(readFileSync(this.file("claimdeny", session), "utf8")) as { files?: unknown }).files;
+      return Array.isArray(v) ? v.filter((f): f is string => typeof f === "string") : [];
+    } catch {
+      return [];
+    }
   }
 
   lastCheckpoint(project: string, branch: string): number {

@@ -59,6 +59,13 @@ describe("edit context", () => {
     expect(renderEditNotice("src/a.ts", [], [{ ...working, state: "idle", updated_at: now - 120_000 }], now)).toContain("- alice's codex edited this file 2m ago on feature/x.");
   });
 
+  it("leads with a teammate's claim on the file, and says how long it has left", () => {
+    const now = 1_700_000_000_000;
+    const claim = { item_id: "t1aaaaaa", title: "Move retry budget to config", kind: "todo" as const, user: "alice", agent: "claude-code", session: "s1", branch: "feature/retry", started_at: now - 25 * 60_000, renewed_at: now - 3 * 60_000, paths: ["src/a.ts"], lapses_at: now + 117 * 60_000, block: false };
+    const text = renderEditNotice("src/a.ts", [], [], now, [], new Map(), claim);
+    expect(text).toBe(`Meshpoint, src/a.ts:\n- Claimed: alice's claude-code is working on "Move retry budget to config" ([todo] t1aaaaaa) and holds this file since 25m ago; last activity 3m ago; the claim lapses in 1h 57m without activity. Coordinate with them before changing it, or wait.`);
+  });
+
   it("renders the notice with presence first and nothing when empty", () => {
     const now = 1_000_000;
     const text = renderEditNotice("src/a.ts", [item("g", { title: "Watch the lock", body: "It is held across awaits." })], [{ agent: "codex", user: "alice", branch: "feature/x", paths: ["src/a.ts"], updated_at: now - 150_000, state: "idle", since: now - 150_000 }], now);

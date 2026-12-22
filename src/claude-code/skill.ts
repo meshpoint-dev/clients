@@ -8,7 +8,7 @@ export function skillMarkdown(opts: { allowedTools: boolean }): string {
   return `---
 name: ${SKILL_NAME}
 description: Record what this session learned as Meshpoint team knowledge items. Use when a Meshpoint checkpoint is due, before ending a long session, or after a decision worth keeping.
-${opts.allowedTools ? "allowed-tools: Bash(meshpoint items put:*), Bash(meshpoint items retract:*), Bash(meshpoint items confirm:*)\n" : ""}---
+${opts.allowedTools ? "allowed-tools: Bash(meshpoint items put:*), Bash(meshpoint items retract:*), Bash(meshpoint items confirm:*), Bash(meshpoint claim:*), Bash(meshpoint release:*), Bash(meshpoint who:*)\n" : ""}---
 ${SKILL_BODY}`;
 }
 
@@ -44,6 +44,7 @@ Each item is an object \`{"kind", "title", "body"}\`. \`kind\` is one of:
 - The checkpoint nudge may quote corrections the user typed this session ("no, use rg", "it should be at meshpoint.dev"). Each one is knowledge the agent did not have: write what the user meant as a \`convention\` or \`gotcha\` that names the file it concerned, so the next session does not need the correction. Add a check when a pattern can state the rule.
 - Knowledge about a dependency rather than this repository (a gotcha in one major of a library, a convention for a type package) goes to upstream memory: \`meshpoint items put --package <name[@range]> --item ...\` with the package name and, when it holds for some versions only, an npm semver range (\`hono@'>=4 <5'\`). It then reaches every checkout whose lockfile resolves the package inside the range, under "Upstream" at session start. Admins and owners only; a member's write is refused, so say so and leave the knowledge as a normal item instead.
 - Knowledge about how this user works rather than about the repository (a correction about their style or tools, a gotcha about their machine, how they want answers) goes to personal memory: \`meshpoint items put --me --item ...\`. It reaches their own session start in every repository and harness, under "Yours", and nobody else's. Never put a teammate's preference there; never put a repository fact there.
+- Before a change that spans several files or will take more than a few minutes, hold the todo you are working: \`meshpoint claim <id>\`, or \`--claim\` on \`items put\` when you write it. Teammates' agents then hear who is on those files and why before they edit them. The claim covers the files the item names plus the files you edit while it is live, lapses after two idle hours, and ends when the item is retracted or superseded; \`meshpoint release <id>\` ends it early. When the session-start context or an edit notice says a teammate holds a file ("Claimed:"), coordinate with them or wait for the claim to lapse instead of editing over them; \`meshpoint who <path>\` says who holds what.
 - Prefer durable knowledge over moment-to-moment detail. Aim for 5 to 30 items; one \`status\` item at most.
 - No secrets, tokens, or credentials.
 

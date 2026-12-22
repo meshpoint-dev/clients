@@ -1,5 +1,5 @@
 import path from "node:path";
-import { isExpired, MeshpointClient, MeshpointError, redact, type HookStats, type Item, type Presence, type PresenceState, type RecallResponse } from "@meshpoint/sdk";
+import { isExpired, MeshpointClient, MeshpointError, redact, type Claim, type ClaimNotice, type HookStats, type Item, type Presence, type PresenceState, type RecallResponse } from "@meshpoint/sdk";
 import { committedConventions, committedPrinciples, ORG_END, ORG_START, type CommittedConventions } from "./agents-md.js";
 import { evaluateChecks, renderViolation, type Violation } from "./checks.js";
 import { CHECKPOINT_CHARS, CHECKPOINT_TURNS, type Checkpoints } from "./checkpoints.js";
@@ -8,7 +8,7 @@ import { detectCorrections, isCorrection, renderCorrections } from "./correction
 import type { TranscriptEntry } from "./claude-code/transcript.js";
 import { resolveVerbosity, type Config, type RepoContext, type Verbosity } from "./config.js";
 import type { Health } from "./health.js";
-import { budgetLine, detailsOf, instructionFiles, instructionTokens, itemsForFile, PRECEDENCE_LINE, renderEditNotice, renderImportNudge, staleForFile, type SessionCache } from "./context.js";
+import { renderClaimBlock, budgetLine, detailsOf, instructionFiles, instructionTokens, itemsForFile, PRECEDENCE_LINE, renderEditNotice, renderImportNudge, staleForFile, type SessionCache } from "./context.js";
 import { shortId } from "./items.js";
 import { renderRecovery } from "./recovery.js";
 import { directDependencies } from "./lockfile.js";
@@ -116,11 +116,16 @@ export class Tap {
     return this.deps.repo;
   }
 
+  // The harness session this tap serves; claims made through the MCP server are held for it.
+  get session(): string {
+    return this.deps.session;
+  }
+
   // The context block for the start of a session, or "" when there is nothing to say.
   async start(): Promise<string> {
     return this.timed("start", async () => {
       const packages = this.packages();
-      const { recall, presence } = await this.client(this.repo.branch)
+      const { recall, presence, claims } = await this.client(this.repo.branch)
         .sessionStart({ budget: ALL_ITEMS_BUDGET, packages })
         .catch(async (err: unknown) => {
           if (!is401(err) || !(await this.reauth())) throw err;
@@ -141,12 +146,13 @@ export class Tap {
       });
       const report = sightings(details);
       const sent = report.length > 0 ? this.client(this.repo.branch).verify(report, this.deps.session).catch(() => undefined) : Promise.resolve(undefined);
-      const teammates = await Promise.race([
-        presence,
-        new Promise<Presence[]>((r) => setTimeout(() => r([]), this.deps.presenceWaitMs ?? DEFAULT_PRESENCE_WAIT_MS)),
+      const wait = this.deps.presenceWaitMs ?? DEFAULT_PRESENCE_WAIT_MS;
+      const [teammates, held] = await Promise.all([
+        Promise.race([presence, new Promise<Presence[]>((r) => setTimeout(() => r([]), wait))]),
+        Promise.race([claims, new Promise<Claim[]>((r) => setTimeout(() => r([]), wait))]),
       ]);
       const injected: InjectStats = { items: 0, tokens: 0 };
-      let text = renderInject(this.repo, recall, teammates, this.now(), verdicts, this.deps.local?.committedConventions?.() ?? null, injected, this.deps.local?.committedPrinciples?.() ?? null, notes, new Set(Object.keys(lines)));
+      let text = renderInject(this.repo, recall, teammates, this.now(), verdicts, this.deps.local?.committedConventions?.() ?? null, injected, this.deps.local?.committedPrinciples?.() ?? null, notes, new Set(Object.keys(lines)), held);
       if (injected.items > 0) {
         this.deps.health?.record(this.repo.project, "inject", true, 0, this.now(), injected.tokens);
         // Second line of the block: what this inject costs beside the instruction files the harness reads anyway.
@@ -178,21 +184,28 @@ export class Tap {
     return (await this.editVerdict(filePath, newText)).notice;
   }
 
-  // The notice plus the checks that deny this edit, for a harness whose hook can refuse one.
-  async editVerdict(filePath: string, newText = ""): Promise<{ notice: string; blocks: Violation[] }> {
+  // The notice plus what denies this edit, for a harness whose hook can refuse one: the blocking
+  // checks, and a teammate's claim on the file when the project blocks claims.
+  async editVerdict(filePath: string, newText = ""): Promise<{ notice: string; blocks: Violation[]; deny: string | null }> {
     const rel = this.relative(filePath);
-    if (!rel) return { notice: "", blocks: [] };
+    if (!rel) return { notice: "", blocks: [], deny: null };
     const violations = newText ? this.checks(rel, newText) : [];
     const warnings = violations.map(renderViolation);
+    let deny: string | null = null;
     const notice = await this.timed("edit", async () => {
-      if (this.deps.cache && !this.deps.cache.firstEdit(this.deps.session, rel)) {
+      // The once-per-file gate keeps repeat edits cheap, except for a file a claim denied: that asks again.
+      if (this.deps.cache && !this.deps.cache.firstEdit(this.deps.session, rel) && !this.deps.checkpoints.claimDenied(this.deps.session, rel)) {
         return { out: warnings.length > 0 ? renderEditNotice(rel, [], [], this.now(), warnings) : "", reached: true };
       }
       const shown = await this.notice(rel, warnings);
       if (shown.items > 0) this.deps.health?.record(this.repo.project, "notice", true, 0, this.now(), shown.items, shown.ids);
+      if (shown.claim?.block) {
+        deny = renderClaimBlock(shown.claim, rel, this.now());
+        this.deps.checkpoints.markClaimDenied(this.deps.session, rel);
+      }
       return shown;
     });
-    return { notice, blocks: violations.filter((v) => v.block) };
+    return { notice, blocks: violations.filter((v) => v.block), deny };
   }
 
   // Convention checks over the session-start items; each match is counted as a `check` run so
@@ -212,12 +225,24 @@ export class Tap {
     return (await this.notice(rel)).out;
   }
 
-  private async notice(rel: string, warnings: readonly string[] = []): Promise<Outcome<string> & { items: number; ids: string[] }> {
+  private async notice(rel: string, warnings: readonly string[] = []): Promise<Outcome<string> & { items: number; ids: string[]; claim: ClaimNotice | null }> {
     const cached = this.deps.cache?.loadRecall(this.deps.session);
     const ctx = await Promise.race([
       this.client(this.repo.branch).context(rel).catch(() => null),
       new Promise<null>((r) => setTimeout(() => r(null), EDIT_WAIT_MS)),
     ]);
+    const claim = ctx?.claim ?? null;
+    // A project with auto-claim on: the session's first edit holds the branch's status item, once.
+    if (ctx?.auto_claim && cached && !this.deps.checkpoints.autoClaimTried(this.deps.session)) {
+      this.deps.checkpoints.markAutoClaim(this.deps.session, this.now());
+      const status = cached.items.find((i) => i.kind === "status" && i.scope === undefined && !i.from_project && !i.pending);
+      if (status) {
+        await Promise.race([
+          this.client(this.repo.branch).claim(status.id, { session: this.deps.session, paths: [rel] }).catch(() => undefined),
+          new Promise<void>((r) => setTimeout(r, STATE_WAIT_MS)),
+        ]);
+      }
+    }
     // The project's own items come from the session-start cache when there is one; items of
     // other projects that name this file, and writes held for review, only ever come from the origin.
     const fetched = ctx?.items ?? [];
@@ -227,7 +252,7 @@ export class Tap {
     // with the reason: the edit is the moment to fix or confirm them.
     const stale = cached ? staleForFile(cached.items, details, rel) : [];
     const items = [...stale, ...own, ...fetched.filter((i) => i.from_project || i.pending)];
-    return { out: renderEditNotice(rel, items, ctx?.presence ?? [], this.now(), warnings, details), reached: ctx !== null, items: items.length, ids: items.map((i) => i.id) };
+    return { out: renderEditNotice(rel, items, ctx?.presence ?? [], this.now(), warnings, details, claim), reached: ctx !== null, items: items.length, ids: items.map((i) => i.id), claim };
   }
 
   async user(prompt: string): Promise<void> {
@@ -488,15 +513,21 @@ export function principlesLines(markdown: string): string[] {
 // `changed` holds the suspect items whose quoted line changed: they join the stale list, after the
 // items whose quote is gone, since a bare `?` goes unread. Items the platform demoted because their
 // change was reverted join it last, with the platform's reason, where this checkout reached no verdict.
+// The first files of a claim's scope, and how many more.
+const SCOPE_SHOWN = 5;
+function scopeText(paths: readonly string[]): string {
+  return `${paths.slice(0, SCOPE_SHOWN).join(", ")}${paths.length > SCOPE_SHOWN ? ` and ${paths.length - SCOPE_SHOWN} more` : ""}`;
+}
+
 // "working, " / "idle, " / "blocked on a permission prompt, "; nothing for a row without a state.
 function stateWord(state: PresenceState | undefined): string {
   if (!state) return "";
   return state === "blocked" ? "blocked on a permission prompt, " : `${state}, `;
 }
 
-export function renderInject(repo: RepoContext, recall: RecallWithPrinciples, presence: Presence[], now: number, verdicts: ReadonlyMap<string, Verdict> = new Map(), committed: CommittedConventions | null = null, stats?: InjectStats, principlesFile: string | null = null, notes: Readonly<Record<string, string>> = {}, changed: ReadonlySet<string> = new Set()): string {
+export function renderInject(repo: RepoContext, recall: RecallWithPrinciples, presence: Presence[], now: number, verdicts: ReadonlyMap<string, Verdict> = new Map(), committed: CommittedConventions | null = null, stats?: InjectStats, principlesFile: string | null = null, notes: Readonly<Record<string, string>> = {}, changed: ReadonlySet<string> = new Set(), claims: readonly Claim[] = []): string {
   const principles = recall.principles ?? null;
-  if (recall.items.length === 0 && !recall.checkpoint && presence.length === 0 && !principles) return "";
+  if (recall.items.length === 0 && !recall.checkpoint && presence.length === 0 && !principles && claims.length === 0) return "";
   const lines: string[] = [`# Meshpoint: ${repo.project} @ ${repo.branch}`];
   // The organization's principles come first in every repository, unless the harness already reads
   // them from a committed or user-level instruction file.
@@ -513,6 +544,10 @@ export function renderInject(repo: RepoContext, recall: RecallWithPrinciples, pr
   if (presence.length > 0) {
     lines.push("", "## Teammates active now");
     for (const p of presence) lines.push(`- ${p.user} (${p.agent}, ${stateWord(p.state)}${age(now - p.updated_at)})${p.paths.length ? `: ${p.paths.join(", ")}` : ""}`);
+  }
+  if (claims.length > 0) {
+    lines.push("", "## Claims (who is working on what; coordinate with the holder before changing a file inside one, or wait for it to lapse)");
+    for (const c of claims) lines.push(`- ${shortId(c.item_id)} ${c.user}'s ${c.agent} holds [${c.kind}] ${c.title} on ${c.branch} since ${age(now - c.started_at)}, last activity ${age(now - c.renewed_at)}${c.paths.length ? `: ${scopeText(c.paths)}` : ""}`);
   }
   if (recall.checkpoint) {
     lines.push("", `## Last checkpoint (${age(now - recall.checkpoint.created_at)})`, recall.checkpoint.body);
@@ -564,7 +599,7 @@ export function renderInject(repo: RepoContext, recall: RecallWithPrinciples, pr
     const legend = own.length > 0 ? [`first column is the item id${marked ? ", ? means a file it names moved or lines it names changed since" : ""}`] : [];
     if (inFile > 0) legend.push(`${inFile} convention${inFile === 1 ? " is" : "s are"} in ${committed!.file}`);
     lines.push("", `## Team knowledge (${own.length > 0 ? `${own.length}; ` : ""}${legend.join("; ")})`);
-    for (const i of own) lines.push(`- ${shortId(i.id)}${isSuspect(i, verdicts) ? "?" : ""} [${i.kind}] ${i.title}: ${i.body}`);
+    for (const i of own) lines.push(`- ${shortId(i.id)}${isSuspect(i, verdicts) ? "?" : ""} [${i.kind}] ${i.title}: ${i.body}${i.claim_note ? ` (last ${i.claim_note})` : ""}`);
   }
   if (stale.length > 0) {
     lines.push("", "## Possibly stale (what each quotes is gone from this checkout, the line holding it changed, or the change it was written on was reverted; verify, then confirm, retract or rewrite)");

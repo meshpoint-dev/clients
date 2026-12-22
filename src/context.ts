@@ -1,6 +1,6 @@
 import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { isExpired, matchesGlob, type Item, type Presence } from "@meshpoint/sdk";
+import { isExpired, matchesGlob, type ClaimNotice, type Item, type Presence } from "@meshpoint/sdk";
 import { shortId } from "./items.js";
 import { changedLine, flagged, revertedNote, type Detail, type Verdict } from "./verify.js";
 
@@ -140,6 +140,23 @@ function age(ms: number): string {
 // says how long ago, and whether the agent is still at it or waiting on a permission prompt.
 const EDITING_NOW_MS = 60_000;
 
+// A teammate's claim covering the file: who, what they are doing, since when, and how long the
+// claim has left without their activity. The agent reads this before the items.
+export function claimLine(c: ClaimNotice, now: number): string {
+  return `- Claimed: ${c.user}'s ${c.agent} is working on "${c.title}" ([${c.kind}] ${shortId(c.item_id)}) and holds this file since ${age(now - c.started_at)}; last activity ${age(now - c.renewed_at)}; the claim lapses in ${left(c.lapses_at - now)} without activity. Coordinate with them before changing it, or wait.`;
+}
+
+// The reason a harness that can refuse an edit gives for one inside a teammate's claim.
+export function renderClaimBlock(c: ClaimNotice, filePath: string, now: number): string {
+  return `Meshpoint blocked this edit. ${c.user}'s ${c.agent} holds ${filePath} for "${c.title}" ([${c.kind}] ${shortId(c.item_id)}) since ${age(now - c.started_at)}, last activity ${age(now - c.renewed_at)}; the claim lapses in ${left(c.lapses_at - now)} without activity. Coordinate with them, or an admin can release it with meshpoint release ${shortId(c.item_id)}.`;
+}
+
+function left(ms: number): string {
+  if (ms <= 0) return "a moment";
+  const m = Math.ceil(ms / 60_000);
+  return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h${m % 60 ? ` ${m % 60}m` : ""}`;
+}
+
 export function presenceLine(p: Presence, now: number): string {
   const who = `${p.user}'s ${p.agent}`;
   const since = age(now - p.updated_at);
@@ -150,9 +167,10 @@ export function presenceLine(p: Presence, now: number): string {
 
 // The notice injected around an edit, or "" when there is nothing to say. An item this checkout
 // found stale or suspect says why, so the agent fixes or retracts it while it has the file open.
-export function renderEditNotice(filePath: string, items: readonly Item[], presence: readonly Presence[], now: number, warnings: readonly string[] = [], details: ReadonlyMap<string, Detail> = new Map()): string {
-  if (items.length === 0 && presence.length === 0 && warnings.length === 0) return "";
+export function renderEditNotice(filePath: string, items: readonly Item[], presence: readonly Presence[], now: number, warnings: readonly string[] = [], details: ReadonlyMap<string, Detail> = new Map(), claim: ClaimNotice | null = null): string {
+  if (items.length === 0 && presence.length === 0 && warnings.length === 0 && !claim) return "";
   const lines = [`Meshpoint, ${filePath}:`, ...warnings];
+  if (claim) lines.push(claimLine(claim, now));
   for (const p of presence) lines.push(presenceLine(p, now));
   for (const i of items) {
     const tags = `${i.from_project ? ` (from ${projectLabel(i.from_project)})` : ""}${i.pending ? " (held for review; not yet the team's)" : ""}`;

@@ -1,7 +1,7 @@
 import { KINDS } from "@meshpoint/sdk";
 import type { Checkpoints } from "../checkpoints.js";
 import type { Config, RepoContext } from "../config.js";
-import { meContext, confirmItems, ITEMS_MAX, parseItems, putItems, renderReceipt, retractItems, upstreamContext } from "../items.js";
+import { claimItems, meContext, confirmItems, ITEMS_MAX, parseItems, putItems, releaseItems, renderClaimReceipt, renderReceipt, renderWho, retractItems, upstreamContext, whoPath } from "../items.js";
 import type { Tap } from "../tap.js";
 import type { Touched } from "../touched.js";
 import type { ToolDef } from "./server.js";
@@ -23,7 +23,8 @@ export interface ToolDeps {
 
 export const MCP_INSTRUCTIONS = `Meshpoint is the team's shared memory for this repository, per branch.
 Call meshpoint_recall once at the start of a task: it lists what teammates' agents learned (decisions, gotchas, conventions, facts, status, todos) and who is active now. Before editing a file, meshpoint_file_context tells you what is known about that file and whether a teammate is on it.
-Record what you establish with meshpoint_items_put: one item per decision, gotcha, convention, fact, status or todo, bodies concrete (repo-relative file names, commands, values, reasons), nothing already listed by recall unless it changed, no secrets. Retract items you proved wrong with meshpoint_items_retract.`;
+Record what you establish with meshpoint_items_put: one item per decision, gotcha, convention, fact, status or todo, bodies concrete (repo-relative file names, commands, values, reasons), nothing already listed by recall unless it changed, no secrets. Retract items you proved wrong with meshpoint_items_retract.
+Before a change that spans several files or will take more than a few minutes, hold the todo you are working with meshpoint_claim: teammates' agents then hear who is on those files and why. When recall or a file context says a teammate holds a file ("Claimed:"), coordinate or wait rather than editing over them; meshpoint_who lists the live claims.`;
 
 const IDS_SCHEMA = { type: "array", items: { type: "string" }, minItems: 1, description: "Item ids or unique id prefixes, as recall lists them." };
 
@@ -112,6 +113,24 @@ export function meshpointTools(deps: ToolDeps): ToolDef[] {
       description: "Retract items on this branch that this session proved wrong: a finished todo, a reversed decision with nothing in its place.",
       inputSchema: { type: "object", properties: { ids: IDS_SCHEMA }, required: ["ids"], additionalProperties: false },
       run: async (args) => JSON.stringify(await retractItems(strings(args.ids, "ids"), await itemDeps())),
+    },
+    {
+      name: "meshpoint_claim",
+      description: "Hold todo or status items for this session: teammates about to edit the files they name hear who is on them and why. A claim lapses after two idle hours or when the item is retracted or superseded; three per session.",
+      inputSchema: { type: "object", properties: { ids: IDS_SCHEMA }, required: ["ids"], additionalProperties: false },
+      run: async (args) => renderClaimReceipt(await claimItems(strings(args.ids, "ids"), await itemDeps(), { session: tap().session })),
+    },
+    {
+      name: "meshpoint_release",
+      description: "End claims this session or user holds; admins and owners may release anyone's.",
+      inputSchema: { type: "object", properties: { ids: IDS_SCHEMA }, required: ["ids"], additionalProperties: false },
+      run: async (args) => JSON.stringify(await releaseItems(strings(args.ids, "ids"), await itemDeps())),
+    },
+    {
+      name: "meshpoint_who",
+      description: "The project's live claims (who holds which todo, since when, which files), or those covering one file or folder.",
+      inputSchema: { type: "object", properties: { path: { type: "string", description: "Optional file or folder path, repo-relative or absolute." } }, additionalProperties: false },
+      run: async (args) => renderWho(await whoPath(typeof args.path === "string" && args.path.trim() ? args.path.trim() : undefined, await itemDeps())),
     },
     {
       name: "meshpoint_items_confirm",

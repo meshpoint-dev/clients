@@ -144,6 +144,39 @@ describe("claude code tap", () => {
     expect(out.hookSpecificOutput.additionalContext).toContain("- d1 [decision] Use KV: edge speed");
   });
 
+  it("denies an edit inside a teammate's claim when the project blocks claims, and warns otherwise", async () => {
+    const claim = { item_id: "t1aaaaaa", title: "Move retry budget", kind: "todo", user: "alice", agent: "claude-code", session: "s9", branch: "feature/retry", started_at: clock - 600_000, renewed_at: clock - 60_000, paths: ["src/a.ts"], lapses_at: clock + 7_140_000 };
+    let block = true;
+    const d = deps({
+      fetch: (async (input: string | URL | Request, init?: RequestInit) => {
+        const url = String(input);
+        calls.push({ method: init?.method ?? "GET", url, body: init?.body ? JSON.parse(init.body as string) : undefined });
+        if (url.includes("/v1/context")) return Response.json({ items: [], presence: [], claim: { ...claim, block }, auto_claim: false });
+        if (url.includes("/v1/recall")) return Response.json({ project: "p", branch: "master", checkpoint: null, items: [], generated_at: clock, source: "kv" });
+        if (url.includes("/v1/presence")) return Response.json({ presence: [], claims: [claim] });
+        return Response.json({ accepted: 1 }, { status: 202 });
+      }) as unknown as typeof fetch,
+      cache: new SessionCache(dir),
+    });
+    // Session start lists the claim.
+    const start = JSON.parse(await runClaudeCodeTap(payload("SessionStart"), d)) as { hookSpecificOutput: { additionalContext: string } };
+    expect(start.hookSpecificOutput.additionalContext).toContain("## Claims (who is working on what");
+    expect(start.hookSpecificOutput.additionalContext).toContain("- t1aaaaaa alice's claude-code holds [todo] Move retry budget on feature/retry since 10m ago, last activity 1m ago: src/a.ts");
+    const edit = () => runClaudeCodeTap(payload("PreToolUse", { tool_name: "Edit", tool_input: { file_path: "/repo/src/a.ts", old_string: "x", new_string: "y" } }), d);
+    const denied = JSON.parse(await edit()) as { hookSpecificOutput: { permissionDecision?: string; permissionDecisionReason?: string } };
+    expect(denied.hookSpecificOutput.permissionDecision).toBe("deny");
+    expect(denied.hookSpecificOutput.permissionDecisionReason).toBe('Meshpoint blocked this edit. alice\'s claude-code holds src/a.ts for "Move retry budget" ([todo] t1aaaaaa) since 10m ago, last activity 1m ago; the claim lapses in 1h 59m without activity. Coordinate with them, or an admin can release it with meshpoint release t1aaaaaa.');
+    // A retry of the same file asks the origin again instead of passing through the once-per-file gate.
+    const again = JSON.parse(await edit()) as { hookSpecificOutput: { permissionDecision?: string } };
+    expect(again.hookSpecificOutput.permissionDecision).toBe("deny");
+    expect(calls.filter((c) => c.url.includes("/v1/context"))).toHaveLength(2);
+    // Warn mode: the notice carries the claim, nothing is denied.
+    block = false;
+    const warned = JSON.parse(await runClaudeCodeTap(payload("PreToolUse", { tool_name: "Edit", tool_input: { file_path: "/repo/src/b.ts", old_string: "x", new_string: "y" } }), d)) as { hookSpecificOutput: { permissionDecision?: string; additionalContext?: string } };
+    expect(warned.hookSpecificOutput.permissionDecision).toBeUndefined();
+    expect(warned.hookSpecificOutput.additionalContext).toContain("- Claimed: alice's claude-code is working on \"Move retry budget\" ([todo] t1aaaaaa) and holds this file since 10m ago; last activity 1m ago; the claim lapses in 1h 59m without activity.");
+  });
+
   it("reports the live state once per change: working at the prompt, blocked at a permission prompt, idle at stop", async () => {
     const d = deps();
     const states = () => calls.filter((c) => c.method === "POST" && c.url.includes("/v1/presence")).map((c) => (c.body as { state?: string; paths?: unknown }).state);

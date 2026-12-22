@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { readFileSync } from "node:fs";
-import { KINDS, ME_BRANCH, ME_PROJECT, MeshpointClient, ORG_BRANCH, ORG_PROJECT, UPSTREAM_PROJECT, type Anchor, type Check, type Item, type ItemInput, type Kind, type PutResult } from "@meshpoint/sdk";
+import { ClaimRefused, KINDS, ME_BRANCH, ME_PROJECT, MeshpointClient, ORG_BRANCH, ORG_PROJECT, UPSTREAM_PROJECT, type Anchor, type Check, type Claim, type Item, type ItemInput, type Kind, type PutResult } from "@meshpoint/sdk";
 import { deriveAnchors, lineRanges, parseAnchorFlag } from "./anchors.js";
 import type { Checkpoints } from "./checkpoints.js";
 import type { Config, RepoContext } from "./config.js";
@@ -425,6 +425,86 @@ export async function retractItems(prefixes: readonly string[], deps: ItemDeps):
     if ((await target.retract(id)).found) retracted.push(id);
   }
   return { retracted };
+}
+
+// `meshpoint claim <id>...`: hold todo or status items for this session. A refusal names the holder
+// or the cap; the rest are claimed.
+export interface ClaimOutcome {
+  claimed: Array<{ id: string; title: string; lapses_at: number }>;
+  refused: Array<{ id: string; reason: string }>;
+}
+
+export async function claimItems(prefixes: readonly string[], deps: ItemDeps, opts: { session?: string } = {}): Promise<ClaimOutcome> {
+  if (prefixes.length === 0) throw new Error("claim needs at least one item id");
+  const client = clientFor(deps);
+  const out: ClaimOutcome = { claimed: [], refused: [] };
+  for (const id of await resolveIds(prefixes, deps, client)) {
+    try {
+      const { claim, lapses_at } = await client.claim(id, { ...(opts.session ? { session: opts.session } : {}) });
+      out.claimed.push({ id, title: claim.title, lapses_at });
+    } catch (err) {
+      if (!(err instanceof ClaimRefused)) throw err;
+      out.refused.push({ id, reason: refusal(err) });
+    }
+  }
+  return out;
+}
+
+function refusal(err: ClaimRefused): string {
+  switch (err.code) {
+    case "held":
+      return err.claim ? `held by ${err.claim.user} (${err.claim.agent}) since ${age(Date.now() - err.claim.started_at)}${err.lapses_at ? `, lapses in ${left(err.lapses_at - Date.now())} without their activity` : ""}` : "held by a teammate";
+    case "kind":
+      return "only a todo or status item can be claimed";
+    case "session_cap":
+      return "this session already holds three claims; release one first";
+    case "project_cap":
+      return "the project already has fifty live claims";
+    default:
+      return "no live item with that id";
+  }
+}
+
+export function renderClaimReceipt(out: ClaimOutcome, now = Date.now()): string {
+  const lines = out.claimed.map((c) => `claimed ${shortId(c.id)} "${c.title}"; lapses in ${left(c.lapses_at - now)} without activity, ends when the item is retracted or superseded`);
+  for (const r of out.refused) lines.push(`not claimed ${shortId(r.id)}: ${r.reason}`);
+  return lines.join("\n");
+}
+
+export async function releaseItems(prefixes: readonly string[], deps: ItemDeps): Promise<{ released: string[] }> {
+  if (prefixes.length === 0) throw new Error("release needs at least one item id");
+  const client = clientFor(deps);
+  const released: string[] = [];
+  for (const id of await resolveIds(prefixes, deps, client)) {
+    if ((await client.release(id)).released) released.push(id);
+  }
+  return { released };
+}
+
+// `meshpoint who [<path>]`: the project's live claims, or those whose scope covers a path or a directory.
+export interface WhoResult {
+  path: string | null;
+  claims: Claim[];
+}
+
+export async function whoPath(target: string | undefined, deps: ItemDeps): Promise<WhoResult> {
+  const rel = target ? repoRelative(deps.repo.root, target) : null;
+  const { claims } = await clientFor(deps).live({ all: true });
+  const covers = (p: string) => rel === null || p === rel || p.startsWith(`${rel}/`);
+  return { path: rel, claims: claims.filter((c) => c.paths.some(covers)) };
+}
+
+export function renderWho(r: WhoResult, now = Date.now()): string {
+  if (r.claims.length === 0) return r.path ? `${r.path}: nobody holds a claim covering it.` : "No live claims in this project.";
+  const lines = [r.path ? `${r.path}: ${r.claims.length} claim${r.claims.length === 1 ? "" : "s"} cover it` : `${r.claims.length} live claim${r.claims.length === 1 ? "" : "s"}`];
+  for (const c of r.claims) lines.push(`- ${shortId(c.item_id)} ${c.user}'s ${c.agent} holds [${c.kind}] ${c.title} on ${c.branch} since ${age(now - c.started_at)}, last activity ${age(now - c.renewed_at)}: ${c.paths.slice(0, 5).join(", ")}${c.paths.length > 5 ? ` and ${c.paths.length - 5} more` : ""}`);
+  return lines.join("\n");
+}
+
+function left(ms: number): string {
+  if (ms <= 0) return "a moment";
+  const m = Math.ceil(ms / 60_000);
+  return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h${m % 60 ? ` ${m % 60}m` : ""}`;
 }
 
 // `meshpoint why <path>`: the branch's items about one file. Those whose refs name it come first;
