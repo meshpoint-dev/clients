@@ -22,7 +22,7 @@ function safe(name: string): string {
 export class Checkpoints {
   constructor(private readonly dir: string) {}
 
-  private file(kind: "checkpoints" | "nudges" | "replies" | "presence" | "autoclaim" | "claimdeny", name: string): string {
+  private file(kind: "checkpoints" | "nudges" | "replies" | "presence" | "autoclaim" | "claimdeny" | "inbox", name: string): string {
     return path.join(this.dir, kind, `${safe(name)}.json`);
   }
 
@@ -55,6 +55,16 @@ export class Checkpoints {
     const file = this.file("presence", session);
     mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
     writeFileSync(file, `${JSON.stringify({ state })}\n`, { mode: 0o600 });
+  }
+
+  // When this session last asked the platform for messages, so a hook-spawned tap asks at most
+  // every INBOX_CHECK_MS instead of on every tool call.
+  lastInboxCheck(session: string): number {
+    return this.readAt(this.file("inbox", session));
+  }
+
+  markInboxCheck(session: string, at: number): void {
+    this.writeAt(this.file("inbox", session), at);
   }
 
   // Auto-claim is tried once per session, at its first edit.

@@ -64,8 +64,17 @@ interface SessionState {
   paths: string[];
   // A due checkpoint nudge, pushed into the system prompt of the turn that follows the user's next message.
   nudge: string | null;
+  // Teammates' messages from the inbox socket, shown on the next tool result or model request.
+  mail: string[];
+  closeInbox: (() => void) | null;
   agent?: string;
   model?: OpencodeModel;
+}
+
+function takeMail(s: SessionState): string {
+  const text = s.mail.join("\n\n");
+  s.mail = [];
+  return text;
 }
 
 function isRecord(v: unknown): v is Record<string, unknown> {
@@ -113,11 +122,14 @@ export function createOpencodeHooks(deps: OpencodeHookDeps): OpencodeHooks {
       lastMessage: "",
       paths: [],
       nudge: null,
+      mail: [],
+      closeInbox: null,
     };
     s.opened = deps
       .openTap(id, cwd, "opencode")
       .then((tap) => {
         s.tap = tap;
+        if (tap) s.closeInbox = tap.openInbox((text) => s.mail.push(text));
       })
       .catch(() => undefined);
     s.started = start(s);
@@ -167,6 +179,7 @@ export function createOpencodeHooks(deps: OpencodeHookDeps): OpencodeHooks {
           children.delete(info.id);
           const s = sessions.get(info.id);
           sessions.delete(info.id);
+          s?.closeInbox?.();
           if (s) await enqueue(s, (tap) => tap.end());
           return;
         }
@@ -200,6 +213,8 @@ export function createOpencodeHooks(deps: OpencodeHookDeps): OpencodeHooks {
         output.system.push(s.nudge);
         s.nudge = null;
       }
+      const mail = takeMail(s);
+      if (mail) output.system.push(mail);
     },
 
     "experimental.text.complete": async (input, output) => {
@@ -224,14 +239,15 @@ export function createOpencodeHooks(deps: OpencodeHookDeps): OpencodeHooks {
 
     "tool.execute.after": async (input, output) => {
       const s = tracked(input.sessionID);
-      if (!s || !WRITE_TOOLS.has(input.tool) || !isRecord(input.args)) return;
-      const file = input.args.filePath;
-      if (typeof file !== "string" || !file) return;
-      s.paths.push(file);
-      // The file notice rides on the tool result, the one place opencode lets a plugin speak mid-run.
+      if (!s) return;
+      const file = WRITE_TOOLS.has(input.tool) && isRecord(input.args) && typeof input.args.filePath === "string" ? input.args.filePath : "";
+      if (file) s.paths.push(file);
+      // The file notice rides on the tool result, the one place opencode lets a plugin speak mid-run;
+      // a teammate's message rides on any tool's result.
       await s.opened;
-      const notice = s.tap ? await s.tap.edit(file).catch(() => "") : "";
-      if (notice && output && typeof output.output === "string") output.output = `${output.output}\n\n${notice}`;
+      const notice = file && s.tap ? await s.tap.edit(file).catch(() => "") : "";
+      const text = [notice, takeMail(s)].filter(Boolean).join("\n\n");
+      if (text && output && typeof output.output === "string") output.output = `${output.output}\n\n${text}`;
     },
 
     "experimental.session.compacting": async (input) => {

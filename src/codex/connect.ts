@@ -19,6 +19,7 @@ export const CODEX_SPEC: TapHookSpec = {
     { event: "SessionStart", extra: CONTEXT },
     { event: "UserPromptSubmit", extra: CONTEXT },
     { event: "PreToolUse", matcher: "Edit|Write", timeout: 5, extra: CONTEXT },
+    { event: "PostToolUse", timeout: 5, extra: CONTEXT },
     { event: "Stop" },
     { event: "PreCompact" },
     { event: "SessionEnd", timeout: SESSION_END_TIMEOUT_S },

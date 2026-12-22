@@ -144,10 +144,10 @@ export async function runOpenclawTap(event: OpenclawEvent, deps: OpenclawTapDeps
       await tap.state("idle");
       if (text) deps.replies.append(session, now(), text.length);
       const nudge = tap.nudge(deps.replies.entries(session));
-      if (nudge) {
-        deps.replies.clear(session);
-        out.nudge = nudge;
-      }
+      if (nudge) deps.replies.clear(session);
+      // A teammate's message rides the same note the handler shows on the next turn.
+      const note = [nudge, await tap.inbox(false)].filter(Boolean).join("\n\n");
+      if (note) out.nudge = note;
       break;
     }
     case "command:new":

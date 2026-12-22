@@ -3,6 +3,7 @@ import { loadConfig, repoContext, spoolDir, stateDir } from "./config.js";
 import { SessionCache } from "./context.js";
 import { freshConfig } from "./control.js";
 import { Health } from "./health.js";
+import { InboxLog } from "./inbox.js";
 import { Spool } from "./spool.js";
 import { localChecks, Tap } from "./tap.js";
 import { Touched } from "./touched.js";
@@ -28,6 +29,7 @@ export async function openTap(session: string, cwd: string, harness?: string): P
     local: localChecks(repo.root, harness),
     refresh: () => freshConfig(config, { force: true }).catch(() => null),
     health: new Health(stateDir()),
+    inboxLog: new InboxLog(stateDir()),
     ...(harness ? { harness } : {}),
   });
 }

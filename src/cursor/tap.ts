@@ -86,6 +86,8 @@ export async function runCursorTap(payload: CursorHookPayload, deps: TapDeps): P
       }
       const nudge = tap.nudge(transcript());
       if (nudge) notices.push(nudge);
+      const mail = await tap.inbox(false);
+      if (mail) notices.push(mail);
       return notices.length > 0 ? JSON.stringify({ additional_context: notices.join("\n\n") }) : "{}";
     }
     case "afterAgentResponse": {

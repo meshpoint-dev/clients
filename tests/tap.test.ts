@@ -7,7 +7,7 @@ import { runClaudeCodeTap, type TapDeps } from "../src/claude-code/tap.js";
 import { CHECKPOINT_TURNS, Checkpoints } from "../src/checkpoints.js";
 import { PRECEDENCE_LINE, SessionCache } from "../src/context.js";
 import { FLUSH_AFTER_MS, Spool } from "../src/spool.js";
-import type { LocalChecks } from "../src/tap.js";
+import type { InboxSocket, LocalChecks } from "../src/tap.js";
 import { Touched } from "../src/touched.js";
 import { Health } from "../src/health.js";
 
@@ -47,6 +47,7 @@ function deps(over: Partial<TapDeps> = {}): TapDeps {
     if (url.includes("/v1/presence")) {
       return Response.json({ presence: [{ agent: "agent-2", user: "sam", branch: "master", paths: ["src/x.ts"], updated_at: clock - 30_000 }] });
     }
+    if (url.includes("/v1/inbox")) return Response.json({ messages: [], more: 0 });
     if (url.includes("/v1/capture") && failCapture) return Response.json({ error: "down" }, { status: 503 });
     return Response.json({ accepted: 1 }, { status: 202 });
   });
@@ -407,9 +408,11 @@ describe("claude code tap", () => {
     await runClaudeCodeTap(payload("SessionStart"), d);
     await runClaudeCodeTap(payload("PreToolUse", { tool_name: "Edit", tool_input: { file_path: "/repo/src/x.ts" } }), d);
     await runClaudeCodeTap(payload("PreToolUse", { tool_name: "Edit", tool_input: { file_path: "/repo/src/x.ts" } }), d);
-    // The one recalled item was injected: 12 estimated tokens ride as units.
+    // The one recalled item was injected: 12 estimated tokens ride as units. The inbox was asked
+    // once at session start; the two edits within 30 s of it read the timestamp and stayed quiet.
     expect(health.recent(project, clock)).toEqual([
       { event: "inject", fired: 1, failed: 0, ms: 0, units: 12 },
+      { event: "inbox", fired: 1, failed: 0, ms: 0 },
       { event: "start", fired: 1, failed: 0, ms: 0 },
       { event: "edit", fired: 2, failed: 0, ms: 0 },
     ]);
@@ -423,6 +426,7 @@ describe("claude code tap", () => {
     const failedSend = calls.filter((c) => c.url.endsWith("/v1/capture")).at(-1)!;
     expect(failedSend.body.hooks).toEqual([
       { harness: "claude-code", event: "inject", fired: 1, failed: 0, ms: 0, units: 12 },
+      { harness: "claude-code", event: "inbox", fired: 2, failed: 0, ms: 0 },
       { harness: "claude-code", event: "start", fired: 1, failed: 0, ms: 0 },
       { harness: "claude-code", event: "edit", fired: 2, failed: 0, ms: 0 },
       { harness: "claude-code", event: "prompt", fired: 1, failed: 0, ms: 0 },
@@ -434,12 +438,16 @@ describe("claude code tap", () => {
     const sent = calls.filter((c) => c.url.endsWith("/v1/capture")).at(-1)!;
     expect(sent.body.hooks).toEqual([
       { harness: "claude-code", event: "inject", fired: 1, failed: 0, ms: 0, units: 12 },
+      { harness: "claude-code", event: "inbox", fired: 2, failed: 0, ms: 0 },
       { harness: "claude-code", event: "start", fired: 1, failed: 0, ms: 0 },
       { harness: "claude-code", event: "edit", fired: 2, failed: 0, ms: 0 },
       { harness: "claude-code", event: "prompt", fired: 1, failed: 0, ms: 0 },
       { harness: "claude-code", event: "reply", fired: 1, failed: 1, ms: 0 },
     ]);
-    expect(health.take(project, "claude-code").stats).toEqual([{ harness: "claude-code", event: "prompt", fired: 1, failed: 0, ms: 0 }]);
+    expect(health.take(project, "claude-code").stats).toEqual([
+      { harness: "claude-code", event: "prompt", fired: 1, failed: 0, ms: 0 },
+      { harness: "claude-code", event: "inbox", fired: 1, failed: 0, ms: 0 },
+    ]);
     expect(health.recent(project, clock + 25 * 3_600_000)).toEqual([]);
   });
 
@@ -532,5 +540,115 @@ describe("claude code tap", () => {
     expect(await runClaudeCodeTap(payload("UserPromptSubmit", { prompt: "ok" }), d)).toBe("{}");
     d.checkpoints.markCheckpoint("github.com--acme--web", "master", clock - 60_000);
     expect(JSON.parse(await runClaudeCodeTap(payload("UserPromptSubmit", { prompt: "ok" }), d)).hookSpecificOutput.additionalContext).toContain("Meshpoint checkpoint due");
+  });
+});
+
+describe("team inbox in the hook tap", () => {
+  const message = {
+    id: "3f9c1a2b-0000-4000-8000-000000000001",
+    from: "u_bob",
+    from_handle: "bob",
+    from_agent: "claude-code",
+    by_agent: false,
+    to: "u_me",
+    to_handle: "me",
+    project: "github.com--acme--web",
+    branch: "master",
+    text: "stop, I am on the token refresh",
+    sent_at: 1_700_000_000_000 - 60_000,
+    delivered_at: null,
+    delivered_to: null,
+    read_at: null,
+    todo_id: null,
+  };
+  let inboxCalls: string[];
+  let queue: unknown[];
+  const inboxFetch = () =>
+    vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      calls.push({ method: init?.method ?? "GET", url, body: init?.body ? JSON.parse(init.body as string) : undefined });
+      if (url.includes("/v1/inbox")) {
+        inboxCalls.push(url);
+        return Response.json({ messages: queue.splice(0), more: 0 });
+      }
+      if (url.includes("/v1/recall")) return Response.json({ project: "p", branch: "master", checkpoint: null, items: [], generated_at: clock, source: "kv" });
+      if (url.includes("/v1/presence")) return Response.json({ presence: [] });
+      return Response.json({ accepted: 1 }, { status: 202 });
+    }) as unknown as typeof fetch;
+  beforeEach(() => {
+    inboxCalls = [];
+    queue = [];
+  });
+
+  it("asks the inbox at most every 30 s per session on tool calls, always at the prompt, and renders a message as a teammate's words", async () => {
+    queue.push(message);
+    const d = deps({ fetch: inboxFetch(), harness: "claude-code" });
+    const first = JSON.parse(await runClaudeCodeTap(payload("PostToolUse", { tool_name: "Read", tool_input: { file_path: "/repo/src/a.ts" } }), d));
+    expect(first.hookSpecificOutput.additionalContext).toContain('Meshpoint message 3f9c1a2b from @bob (sent 1m ago from acme/web @ master): "stop, I am on the token refresh"');
+    expect(first.hookSpecificOutput.additionalContext).toContain("run `meshpoint inbox ack 3f9c1a2b`");
+    expect(inboxCalls).toHaveLength(1);
+    expect(inboxCalls[0]).toContain("project=github.com--acme--web");
+    expect(inboxCalls[0]).toContain("session=s1");
+    expect(inboxCalls[0]).toContain("agent=claude-code");
+    // Within the window, tool calls read the timestamp and exit without a platform call.
+    clock += 10_000;
+    expect(await runClaudeCodeTap(payload("PostToolUse", { tool_name: "Read", tool_input: {} }), d)).toBe("{}");
+    expect(inboxCalls).toHaveLength(1);
+    // The prompt always asks.
+    queue.push({ ...message, id: "a666a280-0000-4000-8000-000000000002", by_agent: true, from_agent: "codex", text: "migration done" });
+    const prompt = JSON.parse(await runClaudeCodeTap(payload("UserPromptSubmit", { prompt: "go" }), d));
+    expect(prompt.hookSpecificOutput.additionalContext).toContain("from @bob's codex");
+    expect(inboxCalls).toHaveLength(2);
+    // Past the window, a tool call asks again; an empty inbox adds nothing.
+    clock += 31_000;
+    expect(await runClaudeCodeTap(payload("PostToolUse", { tool_name: "Bash", tool_input: {} }), d)).toBe("{}");
+    expect(inboxCalls).toHaveLength(3);
+  });
+
+  it("writes every taken message to the local log before the agent sees it", async () => {
+    const { InboxLog } = await import("../src/inbox.js");
+    const { readFileSync } = await import("node:fs");
+    queue.push(message);
+    const d = deps({ fetch: inboxFetch(), inboxLog: new InboxLog(dir) });
+    await runClaudeCodeTap(payload("UserPromptSubmit", { prompt: "go" }), d);
+    const lines = readFileSync(path.join(dir, "inbox", "received.jsonl"), "utf8").trim().split("\n");
+    expect(JSON.parse(lines[0]!).id).toBe(message.id);
+  });
+
+  it("holds a socket for long-lived taps, renders each pushed message and reconnects after a close", async () => {
+    vi.useFakeTimers();
+    try {
+      const { Tap } = await import("../src/tap.js");
+      const sockets: Array<{ url: string; headers: Record<string, string>; listeners: Record<string, Array<(e?: { data: unknown }) => void>>; closed: boolean }> = [];
+      const websocket = (url: string, headers: Record<string, string>): InboxSocket => {
+        const s = { url, headers, listeners: {} as Record<string, Array<(e?: { data: unknown }) => void>>, closed: false };
+        sockets.push(s);
+        return {
+          addEventListener: ((type: string, fn: (e?: { data: unknown }) => void) => void (s.listeners[type] = [...(s.listeners[type] ?? []), fn])) as InboxSocket["addEventListener"],
+          send: () => undefined,
+          close: () => void (s.closed = true),
+        };
+      };
+      const tap = new Tap({ config: { baseUrl: "https://api.test", token: "tok" }, repo: { project: "github.com--acme--web", branch: "master", root: "/repo" }, session: "s1", spool: new Spool(dir), checkpoints: new Checkpoints(dir), now: () => clock, fetch: inboxFetch(), harness: "pi", websocket });
+      const got: string[] = [];
+      const close = tap.openInbox((text) => got.push(text));
+      expect(sockets).toHaveLength(1);
+      expect(sockets[0]!.url).toBe("wss://api.test/v1/inbox/socket?project=github.com--acme--web&branch=master&session=s1&agent=pi");
+      expect(sockets[0]!.headers.authorization).toBe("Bearer tok");
+      sockets[0]!.listeners.message![0]!({ data: JSON.stringify({ type: "message", message }) });
+      sockets[0]!.listeners.message![0]!({ data: "not json" });
+      expect(got).toHaveLength(1);
+      expect(got[0]).toContain("Meshpoint message 3f9c1a2b from @bob");
+      sockets[0]!.listeners.close![0]!();
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(sockets).toHaveLength(2);
+      close();
+      expect(sockets[1]!.closed).toBe(true);
+      sockets[1]!.listeners.close![0]!();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(sockets).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

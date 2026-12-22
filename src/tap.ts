@@ -1,5 +1,5 @@
 import path from "node:path";
-import { isExpired, MeshpointClient, MeshpointError, redact, type Claim, type ClaimNotice, type HookStats, type Item, type Presence, type PresenceState, type RecallResponse } from "@meshpoint/sdk";
+import { isExpired, MeshpointClient, MeshpointError, redact, type Claim, type ClaimNotice, type HookStats, type Item, type Message, type Presence, type PresenceState, type RecallResponse } from "@meshpoint/sdk";
 import { committedConventions, committedPrinciples, ORG_END, ORG_START, type CommittedConventions } from "./agents-md.js";
 import { evaluateChecks, renderViolation, type Violation } from "./checks.js";
 import { CHECKPOINT_CHARS, CHECKPOINT_TURNS, type Checkpoints } from "./checkpoints.js";
@@ -10,6 +10,7 @@ import { resolveVerbosity, type Config, type RepoContext, type Verbosity } from 
 import type { Health } from "./health.js";
 import { sourceTag, renderClaimBlock, budgetLine, detailsOf, instructionFiles, instructionTokens, itemsForFile, PRECEDENCE_LINE, renderEditNotice, renderImportNudge, staleForFile, type SessionCache } from "./context.js";
 import { shortId } from "./items.js";
+import { INBOX_CHECK_MS, INBOX_WAIT_MS, renderMessages, SOCKET_RETRY_MS, type InboxLog } from "./inbox.js";
 import { renderRecovery } from "./recovery.js";
 import { directDependencies } from "./lockfile.js";
 import type { Spool, SpooledTurn } from "./spool.js";
@@ -68,10 +69,22 @@ export interface TapCoreDeps {
   // What the nudge lets the agent say about a checkpoint. Absent: resolved from the project file,
   // then the user's config, then quiet.
   verbosity?: Verbosity;
+  // Where messages a tap took are written before the agent sees them. Absent: not logged.
+  inboxLog?: InboxLog;
+  // Opens the inbox WebSocket; tests pass a fake. Absent: the runtime's WebSocket.
+  websocket?: (url: string, headers: Record<string, string>) => InboxSocket;
+}
+
+// The slice of a WebSocket the inbox uses.
+export interface InboxSocket {
+  addEventListener(type: "message", listener: (event: { data: unknown }) => void): void;
+  addEventListener(type: "close" | "error", listener: () => void): void;
+  send(data: string): void;
+  close(): void;
 }
 
 // The hook events the health counts know, independent of a harness's own event names.
-export type HookEvent = "start" | "edit" | "prompt" | "reply" | "end";
+export type HookEvent = "start" | "edit" | "prompt" | "reply" | "end" | "inbox";
 
 const DEFAULT_PRESENCE_WAIT_MS = 1500;
 // The inject is cut to this many tokens of items; the request asks for everything so the
@@ -161,6 +174,9 @@ export class Tap {
       }
       const nudge = this.importNudge(recall);
       if (nudge) text = `${text || `# Meshpoint: ${this.repo.project} @ ${this.repo.branch}`}\n\n${nudge}`;
+      // Messages teammates sent while no session of this user's was listening.
+      const mail = await this.inbox(true);
+      if (mail) text = [text, mail].filter(Boolean).join("\n\n");
       await this.flush(false);
       await Promise.race([sent, new Promise<void>((r) => setTimeout(r, VERIFY_SEND_WAIT_MS))]);
       return { out: text, reached: true };
@@ -338,6 +354,72 @@ export class Tap {
     }
   }
 
+  // Messages teammates sent to this user, for this session to take: asked at most every 30 s per
+  // session unless forced (prompt, session start), never waited on for long, written to the local
+  // log before they are rendered, and rendered as what a teammate said. "" when there is nothing.
+  async inbox(force = false): Promise<string> {
+    const last = this.deps.checkpoints.lastInboxCheck(this.deps.session);
+    if (!force && this.now() - last < INBOX_CHECK_MS) return "";
+    this.deps.checkpoints.markInboxCheck(this.deps.session, this.now());
+    return this.timed("inbox", async () => {
+      const got = await Promise.race([
+        this.client(this.repo.branch)
+          .inbox({ agent: this.deps.harness ?? this.config.agent ?? "" })
+          .catch(() => null),
+        new Promise<null>((r) => setTimeout(() => r(null), INBOX_WAIT_MS)),
+      ]);
+      if (!got || !Array.isArray(got.messages)) return { out: "", reached: false };
+      for (const m of got.messages) this.deps.inboxLog?.append(m);
+      return { out: renderMessages(got.messages, got.more ?? 0, this.now()), reached: true };
+    });
+  }
+
+  // A long-lived tap (pi, opencode) holds a socket to the inbox and gets each message the moment it
+  // arrives, rendered through `onMessage`; it reconnects with backoff until the returned closer runs.
+  openInbox(onMessage: (text: string) => void): () => void {
+    let closed = false;
+    let socket: InboxSocket | null = null;
+    let attempt = 0;
+    const connect = () => {
+      if (closed) return;
+      try {
+        const { url, headers } = this.client(this.repo.branch).inboxSocket({ agent: this.deps.harness ?? this.config.agent ?? "" });
+        const ws = (this.deps.websocket ?? defaultWebSocket)(url, headers);
+        socket = ws;
+        ws.addEventListener("message", (event) => {
+          try {
+            const frame = JSON.parse(String(event.data)) as { type?: string; message?: Message };
+            if (frame.type !== "message" || !frame.message) return;
+            attempt = 0;
+            this.deps.inboxLog?.append(frame.message);
+            onMessage(renderMessages([frame.message], 0, this.now()));
+          } catch {
+            // A frame the tap does not read changes nothing.
+          }
+        });
+        const retry = () => {
+          if (closed) return;
+          socket = null;
+          setTimeout(connect, SOCKET_RETRY_MS[Math.min(attempt, SOCKET_RETRY_MS.length - 1)]).unref?.();
+          attempt += 1;
+        };
+        ws.addEventListener("close", retry);
+        ws.addEventListener("error", () => undefined);
+      } catch {
+        if (!closed) setTimeout(connect, SOCKET_RETRY_MS[SOCKET_RETRY_MS.length - 1]).unref?.();
+      }
+    };
+    connect();
+    return () => {
+      closed = true;
+      try {
+        socket?.close();
+      } catch {
+        // Already gone.
+      }
+    };
+  }
+
   // Session end and pre-compaction: send whatever is spooled now.
   async end(): Promise<void> {
     await this.timed("end", async () => ({ out: undefined, reached: await this.flush(true) }));
@@ -500,6 +582,13 @@ export interface Principles {
 export type RecallWithPrinciples = RecallResponse & { principles?: Principles | null };
 
 // The block's lines for the context: markers and source-id comments gone, the heading kept.
+// Node's WebSocket (undici) takes the extra headers through its options object.
+function defaultWebSocket(url: string, headers: Record<string, string>): InboxSocket {
+  const Ctor = (globalThis as { WebSocket?: new (url: string, options?: unknown) => InboxSocket }).WebSocket;
+  if (!Ctor) throw new Error("no WebSocket in this runtime");
+  return new Ctor(url, { headers });
+}
+
 export function principlesLines(markdown: string): string[] {
   return markdown
     .split("\n")

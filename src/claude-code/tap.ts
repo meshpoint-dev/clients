@@ -3,6 +3,7 @@ import { renderBlock, type Violation } from "../checks.js";
 import { patchFilePaths } from "../codex/transcript.js";
 import type { Config, RepoContext, Verbosity } from "../config.js";
 import type { Health } from "../health.js";
+import type { InboxLog } from "../inbox.js";
 import type { SessionCache } from "../context.js";
 import type { Spool } from "../spool.js";
 import { Tap, type LocalChecks } from "../tap.js";
@@ -89,6 +90,8 @@ export interface TapDeps {
   // Hook health counts and the harness they are filed under.
   health?: Health;
   harness?: string;
+  // Where messages a hook takes are written before the agent sees them.
+  inboxLog?: InboxLog;
   // Overrides the project file and user config; tests and in-process callers.
   verbosity?: Verbosity;
 }
@@ -121,6 +124,7 @@ export async function runClaudeCodeTap(payload: HookPayload, deps: TapDeps): Pro
     ...(deps.local ? { local: deps.local(repo.root) } : {}),
     ...(deps.health ? { health: deps.health } : {}),
     ...(deps.harness ? { harness: deps.harness } : {}),
+    ...(deps.inboxLog ? { inboxLog: deps.inboxLog } : {}),
     ...(deps.verbosity ? { verbosity: deps.verbosity } : {}),
   });
 
@@ -150,9 +154,12 @@ export async function runClaudeCodeTap(payload: HookPayload, deps: TapDeps): Pro
       await tap.user(payload.prompt ?? "");
       // The nudge answers the replies already given, so the agent writes its items as the first
       // thing of this turn. The transcript may still lack this prompt; nothing here needs it.
-      const nudge = tap.nudge(transcript());
-      return nudge ? JSON.stringify({ hookSpecificOutput: { hookEventName: event, additionalContext: nudge } }) : "{}";
+      // Teammates' messages always ride the prompt: the turn is the moment to act on them.
+      const text = [tap.nudge(transcript()), await tap.inbox(true)].filter(Boolean).join("\n\n");
+      return text ? JSON.stringify({ hookSpecificOutput: { hookEventName: event, additionalContext: text } }) : "{}";
     }
+    // PostToolUse runs on every tool: a non-editing tool carries only the inbox check, which asks
+    // the platform at most every 30 s per session, so a teammate's message reaches a working agent.
     case "PreToolUse":
     case "PostToolUse": {
       await tap.state("working");
@@ -166,6 +173,8 @@ export async function runClaudeCodeTap(payload: HookPayload, deps: TapDeps): Pro
         blocks.push(...verdict.blocks);
         if (verdict.deny) denies.push(verdict.deny);
       }
+      const mail = await tap.inbox(false);
+      if (mail) notices.push(mail);
       // A blocking check, or a teammate's claim where the project blocks claims, denies the tool call
       // before it runs; Claude Code reads the reason to the agent. Codex shares the protocol but not
       // the decision field, so it gets the reason as a warning.

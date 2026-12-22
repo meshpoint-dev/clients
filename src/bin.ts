@@ -30,6 +30,7 @@ import { api, ApiError, canOpenBrowser, deviceLogin, freshConfig, login } from "
 import { detectHarnesses, renderDetected } from "./detect.js";
 import { renderDoctor, runDoctor } from "./doctor.js";
 import { claimItems, releaseItems, renderClaimReceipt, renderWho, whoPath, blameItem, branchItems, confirmItems, type ItemScope, meContext, orgContext, parseItemArgs, parseItems, putItems, renderBlame, renderReceipt, renderWhy, retractItems, upstreamContext, whyPath } from "./items.js";
+import { ackInbox, InboxLog, listInbox, listMembers, renderInbox, renderMembers, renderSendResult, sendMessage } from "./inbox.js";
 import { importOffer } from "./import/offer.js";
 import { applyProposalFile, DEFAULT_SINCE_DAYS, importSessions } from "./import/run.js";
 import { AGENTS_FILE, exportConventions, exportOrgBlock, hasBlock, writeContext } from "./agents-md.js";
@@ -160,6 +161,14 @@ const USAGE = `meshpoint <command>
   items confirm <id>...                    confirm items on the current branch (counts toward their rank)
   why <path> [--json]                      the branch's items about one file: those that name it, then
                                            those written while it was being edited
+  send [--agent] @<handle> <text>          message a teammate's running agent, in whatever harness and
+                                           machine they use (Team and Pro); it lands within a tool call
+                                           on a working session on this project, else at their next
+                                           session start. --agent marks a message sent by your agent
+  inbox [--sent] [--all] [--json]          messages you received on this project with their receipts,
+                                           or those you sent (--all: every member's, admins and owners)
+  inbox ack <id>...                        mark received messages read (ids or their first 8 characters)
+  members                                  the organization's members with their handles
   claim [--session <id>] <id>...           hold todo or status items for this session: a teammate about
                                            to edit a file they name hears who is on it and why; a claim
                                            lapses after two idle hours or when the item is retracted or
@@ -474,6 +483,40 @@ async function main(argv: string[]): Promise<number> {
       console.log(rest.includes("--json") ? JSON.stringify(out) : renderClaimReceipt(out));
       return out.claimed.length === 0 && out.refused.length > 0 ? 1 : 0;
     }
+    case "send": {
+      const words = rest.filter((a) => a !== "--agent" && a !== "--json");
+      const to = words[0];
+      if (!to) throw new Error("send needs a handle and the message: meshpoint send @alice 'stop, I am on the token refresh'");
+      const text = words.slice(1).join(" ");
+      if (!text) throw new Error("send needs the message text after the handle");
+      const config = await requireConfig();
+      const repo = repoContext(process.cwd());
+      if (!repo) throw new Error("not inside a git repo with an origin remote");
+      const out = await withAuth(config, (c) => sendMessage(to, text, { config: c, repo }, { agent: rest.includes("--agent") }));
+      console.log(rest.includes("--json") ? JSON.stringify(out) : renderSendResult(out));
+      return 0;
+    }
+    case "inbox": {
+      const config = await requireConfig();
+      const repo = repoContext(process.cwd());
+      if (!repo) throw new Error("not inside a git repo with an origin remote");
+      if (rest[0] === "ack") {
+        const ids = rest.slice(1).filter((a) => !a.startsWith("--"));
+        console.log(JSON.stringify(await withAuth(config, (c) => ackInbox(ids, { config: c, repo }))));
+        return 0;
+      }
+      const sent = rest.includes("--sent");
+      const all = rest.includes("--all");
+      const messages = await withAuth(config, (c) => listInbox({ config: c, repo }, { sent, all }));
+      console.log(rest.includes("--json") ? JSON.stringify({ messages }) : renderInbox(messages, { sent }));
+      return 0;
+    }
+    case "members": {
+      const config = await requireConfig();
+      const members = await withAuth(config, (c) => listMembers(c));
+      console.log(rest.includes("--json") ? JSON.stringify({ members }) : renderMembers(members));
+      return 0;
+    }
     case "who": {
       const target = rest.find((a) => !a.startsWith("--"));
       const config = await requireConfig();
@@ -743,6 +786,7 @@ async function main(argv: string[]): Promise<number> {
         cache: new SessionCache(stateDir()),
         local: (root: string) => localChecks(root, harness),
         health: new Health(stateDir()),
+        inboxLog: new InboxLog(stateDir()),
         ...(harness ? { harness } : {}),
       });
       // Each harness has its own "do nothing" answer, needed even without a login.

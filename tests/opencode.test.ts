@@ -6,7 +6,7 @@ import { CHECKPOINT_TURNS, Checkpoints } from "../src/checkpoints.js";
 import { connectOpencode, opencodeConfigDir, opencodePaths } from "../src/opencode/connect.js";
 import { createOpencodeHooks, type OpencodeHooks } from "../src/opencode/hooks.js";
 import { FLUSH_AFTER_MS, Spool } from "../src/spool.js";
-import { Tap } from "../src/tap.js";
+import { Tap, type InboxSocket } from "../src/tap.js";
 
 type Call = { method: string; url: string; body: any };
 
@@ -40,12 +40,31 @@ function fakeFetch() {
   }) as unknown as typeof fetch;
 }
 
+// The inbox socket the test Tap opens: `pushMessage` plays a frame from the platform.
+let sockets: Array<{ listeners: Record<string, Array<(e?: { data: unknown }) => void>>; closed: boolean }>;
+function fakeSocket(): InboxSocket {
+  const s = { listeners: {} as Record<string, Array<(e?: { data: unknown }) => void>>, closed: false };
+  sockets.push(s);
+  return {
+    addEventListener: ((type: string, fn: (e?: { data: unknown }) => void) => void (s.listeners[type] = [...(s.listeners[type] ?? []), fn])) as InboxSocket["addEventListener"],
+    send: () => undefined,
+    close: () => void (s.closed = true),
+  };
+}
+const pushMessage = (text: string) =>
+  sockets.at(-1)!.listeners.message![0]!({
+    data: JSON.stringify({
+      type: "message",
+      message: { id: "3f9c1a2b-0000-4000-8000-000000000001", from: "u", from_handle: "bob", from_agent: "pi", by_agent: false, to: "v", to_handle: "me", project: REPO.project, branch: "master", text, sent_at: clock, delivered_at: null, delivered_to: null, read_at: null, todo_id: null },
+    }),
+  });
+
 function hooks(over: { tracked?: boolean } = {}): OpencodeHooks & { spool: Spool } {
   const spool = new Spool(dir);
   const openTap = async (session: string, cwd: string) =>
     over.tracked === false
       ? null
-      : new Tap({ config: { baseUrl: "https://api.test", token: "tok" }, repo: { ...REPO, root: cwd }, session, spool, checkpoints: new Checkpoints(dir), now: () => clock, fetch: fakeFetch(), presenceWaitMs: 20 });
+      : new Tap({ config: { baseUrl: "https://api.test", token: "tok" }, repo: { ...REPO, root: cwd }, session, spool, checkpoints: new Checkpoints(dir), now: () => clock, fetch: fakeFetch(), presenceWaitMs: 20, websocket: fakeSocket });
   const client = { session: { promptAsync: vi.fn(async (opts: unknown) => void prompts.push(opts)) } };
   return Object.assign(createOpencodeHooks({ client, directory: "/repo", openTap, injectWaitMs: 500, now: () => clock }), { spool });
 }
@@ -61,6 +80,7 @@ async function reply(h: OpencodeHooks, i: number) {
 
 beforeEach(() => {
   dir = mkdtempSync(path.join(tmpdir(), "mp-opencode-"));
+  sockets = [];
   calls = [];
   prompts = [];
   clock = 1_700_000_000_000;
@@ -154,6 +174,26 @@ describe("opencode hooks", () => {
     expect(captures()).toHaveLength(2);
     await h["experimental.text.complete"]({ sessionID: "s1", messageID: "m9" }, { text: "late" });
     expect(h.spool.read("s1")).toHaveLength(0);
+  });
+
+  it("shows a teammate's message from the inbox socket on the next tool result, else in the next request's system prompt, and closes the socket with the session", async () => {
+    const h = hooks();
+    await h.event({ event: SESSION });
+    await h["experimental.chat.system.transform"]({ sessionID: "s1" }, { system: [] });
+    expect(sockets).toHaveLength(1);
+    pushMessage("stop, I am on the token refresh");
+    const output = { output: "file contents" };
+    await h["tool.execute.after"]({ tool: "read", sessionID: "s1", args: { filePath: "/repo/src/a.ts" } }, output);
+    expect(output.output).toContain('Meshpoint message 3f9c1a2b from @bob (sent just now from acme/web @ master): "stop, I am on the token refresh"');
+    const again = { output: "more" };
+    await h["tool.execute.after"]({ tool: "read", sessionID: "s1", args: {} }, again);
+    expect(again.output).toBe("more");
+    pushMessage("and this");
+    const system: string[] = [];
+    await h["experimental.chat.system.transform"]({ sessionID: "s1" }, { system });
+    expect(system.at(-1)).toContain('"and this"');
+    await h.event({ event: { type: "session.deleted", properties: { info: { id: "s1" } } } });
+    expect(sockets[0]!.closed).toBe(true);
   });
 
   it("ignores subagent sessions and does nothing without a tap", async () => {

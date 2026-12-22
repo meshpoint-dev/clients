@@ -55,7 +55,7 @@ export interface PiApi {
   on<E extends keyof PiEvents>(event: E, handler: (event: PiEvents[E][0], ctx: PiContext) => PiEvents[E][1] | Promise<PiEvents[E][1]>): unknown;
 }
 
-export type TapLike = Pick<Tap, "start" | "user" | "assistant" | "nudge" | "end" | "edit" | "state">;
+export type TapLike = Pick<Tap, "start" | "user" | "assistant" | "nudge" | "end" | "edit" | "state" | "openInbox">;
 
 export interface PiExtensionDeps {
   open?: (session: string, cwd: string, harness?: string) => Promise<TapLike | null>;
@@ -99,6 +99,14 @@ export function meshpointExtension(pi: PiApi, deps: PiExtensionDeps = {}): void 
   let entries: TranscriptEntry[] = [];
   let texts: string[] = [];
   let paths: string[] = [];
+  // Teammates' messages from the inbox socket, shown on the next tool result or prompt.
+  let mail: string[] = [];
+  let closeInbox: (() => void) | null = null;
+  const takeMail = (): string => {
+    const text = mail.join("\n\n");
+    mail = [];
+    return text;
+  };
 
   const quiet = async <T>(work: () => Promise<T>): Promise<T | undefined> => {
     try {
@@ -115,7 +123,10 @@ export function meshpointExtension(pi: PiApi, deps: PiExtensionDeps = {}): void 
       entries = assistantEntries(ctx.sessionManager.getBranch());
       texts = [];
       paths = [];
+      mail = [];
       inject = tap.start();
+      closeInbox?.();
+      closeInbox = tap.openInbox((text) => mail.push(text));
     }),
   );
 
@@ -126,7 +137,7 @@ export function meshpointExtension(pi: PiApi, deps: PiExtensionDeps = {}): void 
       await tap.user(event.prompt);
       const start = inject ? await inject : "";
       inject = null;
-      const text = [start, tap.nudge(entries)].filter(Boolean).join("\n\n");
+      const text = [start, tap.nudge(entries), takeMail()].filter(Boolean).join("\n\n");
       return text ? { message: { customType: INJECT_TYPE, content: text, display: false } } : undefined;
     }),
   );
@@ -145,14 +156,16 @@ export function meshpointExtension(pi: PiApi, deps: PiExtensionDeps = {}): void 
   });
 
   // The file notice rides on the edit's result: pi lets a handler patch `content`, and a patch
-  // without `structuredContent` would drop it, so both go back.
+  // without `structuredContent` would drop it, so both go back. A teammate's message rides on any
+  // tool's result, so a working agent hears it within one tool call.
   pi.on("tool_result", (event, ctx) =>
     quiet(async () => {
+      if (!tap) return undefined;
       const p = event.input.path;
-      if (!tap || !EDITING_TOOLS.has(event.toolName) || typeof p !== "string" || !p) return undefined;
-      const notice = await tap.edit(path.resolve(ctx.cwd, p));
-      if (!notice) return undefined;
-      const content: PiContent[] = [...event.content, { type: "text", text: notice }];
+      const notice = EDITING_TOOLS.has(event.toolName) && typeof p === "string" && p ? await tap.edit(path.resolve(ctx.cwd, p)) : "";
+      const text = [notice, takeMail()].filter(Boolean).join("\n\n");
+      if (!text) return undefined;
+      const content: PiContent[] = [...event.content, { type: "text", text }];
       return event.structuredContent === undefined ? { content } : { content, structuredContent: event.structuredContent };
     }),
   );
@@ -189,6 +202,8 @@ export function meshpointExtension(pi: PiApi, deps: PiExtensionDeps = {}): void 
       const closing = tap;
       tap = null;
       inject = null;
+      closeInbox?.();
+      closeInbox = null;
       await closing?.end();
     }),
   );

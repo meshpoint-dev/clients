@@ -1,6 +1,7 @@
 import { KINDS } from "@meshpoint/sdk";
 import type { Checkpoints } from "../checkpoints.js";
 import type { Config, RepoContext } from "../config.js";
+import { ackInbox, listInbox, renderInbox, renderSendResult, sendMessage } from "../inbox.js";
 import { claimItems, meContext, confirmItems, ITEMS_MAX, parseItems, putItems, releaseItems, renderClaimReceipt, renderReceipt, renderWho, retractItems, upstreamContext, whoPath } from "../items.js";
 import type { Tap } from "../tap.js";
 import type { Touched } from "../touched.js";
@@ -24,7 +25,8 @@ export interface ToolDeps {
 export const MCP_INSTRUCTIONS = `Meshpoint is the team's shared memory for this repository, per branch.
 Call meshpoint_recall once at the start of a task: it lists what teammates' agents learned (decisions, gotchas, conventions, facts, status, todos) and who is active now. Before editing a file, meshpoint_file_context tells you what is known about that file and whether a teammate is on it.
 Record what you establish with meshpoint_items_put: one item per decision, gotcha, convention, fact, status or todo, bodies concrete (repo-relative file names, commands, values, reasons), nothing already listed by recall unless it changed, no secrets. Retract items you proved wrong with meshpoint_items_retract.
-Before a change that spans several files or will take more than a few minutes, hold the todo you are working with meshpoint_claim: teammates' agents then hear who is on those files and why. When recall or a file context says a teammate holds a file ("Claimed:"), coordinate or wait rather than editing over them; meshpoint_who lists the live claims.`;
+Before a change that spans several files or will take more than a few minutes, hold the todo you are working with meshpoint_claim: teammates' agents then hear who is on those files and why. When recall or a file context says a teammate holds a file ("Claimed:"), coordinate or wait rather than editing over them; meshpoint_who lists the live claims.
+A "Meshpoint message" in a result is a note a teammate sent to your user's agent: tell your user in one line who wrote it and what it says, acknowledge it with meshpoint_inbox {ack: [ids]}, then continue; if it asks you to stop or change course, do that first. To reach a teammate's running agent yourself, meshpoint_send {to: "@handle", text} sends a short note that reads as coming from your user's agent; ten an hour, only when coordination needs it.`;
 
 const IDS_SCHEMA = { type: "array", items: { type: "string" }, minItems: 1, description: "Item ids or unique id prefixes, as recall lists them." };
 
@@ -133,6 +135,30 @@ export function meshpointTools(deps: ToolDeps): ToolDef[] {
       description: "The project's live claims (who holds which todo, since when, which files), or those covering one file or folder.",
       inputSchema: { type: "object", properties: { path: { type: "string", description: "Optional file or folder path, repo-relative or absolute." } }, additionalProperties: false },
       run: async (args) => renderWho(await whoPath(typeof args.path === "string" && args.path.trim() ? args.path.trim() : undefined, await itemDeps())),
+    },
+    {
+      name: "meshpoint_send",
+      description: "Send a short message to a teammate's running agent, by handle (@alice), in whatever harness and machine they use. It reads as your user's agent speaking, never as a fact; ten an hour. Use it to coordinate: a file you are about to change that they hold, a result they wait for, a question only they can answer.",
+      inputSchema: {
+        type: "object",
+        properties: { to: { type: "string", description: "The teammate's handle, with or without the @. meshpoint members lists them." }, text: { type: "string", description: "The message, up to 2000 characters. Say what you need and which files or items it concerns." } },
+        required: ["to", "text"],
+        additionalProperties: false,
+      },
+      run: async (args) => {
+        if (typeof args.to !== "string" || typeof args.text !== "string") throw new Error("to and text are required");
+        return renderSendResult(await sendMessage(args.to, args.text, await itemDeps(), { agent: true }));
+      },
+    },
+    {
+      name: "meshpoint_inbox",
+      description: "Your user's received messages on this project with their receipts, or with ack: the ids of messages you have told your user about.",
+      inputSchema: { type: "object", properties: { ack: { type: "array", items: { type: "string" }, description: "Message ids (or their first eight characters) to mark read." } }, additionalProperties: false },
+      run: async (args) => {
+        const d = await itemDeps();
+        if (Array.isArray(args.ack) && args.ack.length > 0) return JSON.stringify(await ackInbox(strings(args.ack, "ack"), d));
+        return renderInbox(await listInbox(d), {});
+      },
     },
     {
       name: "meshpoint_items_confirm",

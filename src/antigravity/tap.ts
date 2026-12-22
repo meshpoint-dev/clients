@@ -127,7 +127,11 @@ export async function runAntigravityTap(payload: AntigravityHookPayload, deps: A
     case "PreInvocation": {
       await tap.state("working");
       // invocationNum is 0-indexed: 0 is the first model call of an execution (one user prompt).
-      if ((payload.invocationNum ?? 0) !== 0) return "{}";
+      // Later calls only carry a teammate's message, when one arrived.
+      if ((payload.invocationNum ?? 0) !== 0) {
+        const mail = await tap.inbox(false);
+        return mail ? inject(mail) : "{}";
+      }
       const recalled = conversations.read(conversation).recalled;
       const start = recalled ? "" : await tap.start();
       if (!recalled) conversations.update(conversation, { recalled: true });
@@ -139,7 +143,7 @@ export async function runAntigravityTap(payload: AntigravityHookPayload, deps: A
       }
       // A due checkpoint nudge rides in the same hidden system message as recall, at the first
       // model call of the prompt, so the user never sees it.
-      const text = [start, tap.nudge(transcript())].filter(Boolean).join("\n\n");
+      const text = [start, tap.nudge(transcript()), start ? "" : await tap.inbox(true)].filter(Boolean).join("\n\n");
       return text ? inject(text) : "{}";
     }
     case "Stop": {

@@ -108,7 +108,7 @@ describe("cursor tap", () => {
     const d = deps();
     const out = JSON.parse(await runCursorTap(payload("postToolUse", { tool_name: "edit_file", tool_input: { file_path: "/repo/src/x.ts" } }), d));
     expect(out).toEqual({ additional_context: "Meshpoint, src/x.ts:\n- [gotcha] Mind the lock: held across awaits\n" + PRECEDENCE_LINE });
-    expect(calls.at(-1)?.url).toContain("/v1/context?project=github.com--acme--web&branch=master&path=src%2Fx.ts");
+    expect(calls.find((c) => c.url.includes("/v1/context"))?.url).toContain("/v1/context?project=github.com--acme--web&branch=master&path=src%2Fx.ts");
     expect(await runCursorTap(payload("postToolUse", { tool_name: "shell", tool_input: { command: "ls" } }), d)).toBe("{}");
   });
 

@@ -53,6 +53,10 @@ function fakeTap(over: Partial<TapLike> = {}): TapLike & { calls: string[]; entr
       calls.push(`edit:${filePath}`);
       return filePath.endsWith("auth.ts") ? "Meshpoint, src/auth.ts:\n- [gotcha] careful: body" : "";
     }),
+    openInbox: vi.fn((_onMessage: (text: string) => void) => {
+      calls.push("openInbox");
+      return () => calls.push("closeInbox");
+    }),
     ...over,
   };
   return tap;
@@ -71,7 +75,7 @@ describe("pi extension", () => {
     expect(open).toHaveBeenCalledWith("sess-1", "/repo/sub", "pi");
     const first = await pi.emit("before_agent_start", { messageType: "user", prompt: "fix it" });
     expect(first).toEqual({ message: { customType: INJECT_TYPE, content: "# Meshpoint: recall", display: false } });
-    expect(tap.calls).toEqual(["start", "user:fix it", "nudge"]);
+    expect(tap.calls).toEqual(["start", "openInbox", "user:fix it", "nudge"]);
 
     expect(await pi.emit("before_agent_start", { messageType: "user", prompt: "again" })).toBeUndefined();
     expect(await pi.emit("before_agent_start", { messageType: "custom" })).toBeUndefined();
@@ -131,6 +135,31 @@ describe("pi extension", () => {
     expect(tap.nudge).toHaveBeenCalledTimes(2);
   });
 
+  it("shows a teammate's message from the inbox socket on the next tool result, else the next prompt, and closes the socket at shutdown", async () => {
+    const pi = new FakePi();
+    let push: ((text: string) => void) | null = null;
+    const tap = fakeTap({
+      openInbox: vi.fn((onMessage: (text: string) => void) => {
+        push = onMessage;
+        return () => tap.calls.push("closeInbox");
+      }),
+    });
+    meshpointExtension(pi, { open: async () => tap });
+    await pi.emit("session_start", { reason: "startup" });
+    expect(push).not.toBeNull();
+    await pi.emit("before_agent_start", { messageType: "user", prompt: "go" });
+    push!("Meshpoint message 3f9c1a2b from @bob: hi");
+    // A read's result carries it; the file notice and the message share one text block.
+    expect(await pi.emit("tool_result", { toolName: "read", input: { path: "src/a.ts" }, content: [] })).toEqual({ content: [{ type: "text", text: "Meshpoint message 3f9c1a2b from @bob: hi" }] });
+    expect(await pi.emit("tool_result", { toolName: "read", input: { path: "src/a.ts" }, content: [] })).toBeUndefined();
+    push!("Meshpoint message a666a280 from @bob: and this");
+    expect(await pi.emit("before_agent_start", { messageType: "user", prompt: "next" })).toEqual({
+      message: { customType: INJECT_TYPE, content: "Meshpoint message a666a280 from @bob: and this", display: false },
+    });
+    await pi.emit("session_shutdown", { reason: "quit" });
+    expect(tap.calls).toContain("closeInbox");
+  });
+
   it("counts the resumed branch's assistant replies toward the checkpoint", async () => {
     const pi = new FakePi();
     const tap = fakeTap();
@@ -164,7 +193,8 @@ describe("pi extension", () => {
       message: { customType: INJECT_TYPE, content: "# Meshpoint: recall", display: false },
     });
     await pi.emit("session_shutdown", { reason: "quit" });
-    expect(tap.calls).toEqual(["start", "user:one", "nudge", "end", "start", "user:two", "nudge", "end"]);
+    // The inbox socket lives across compaction and closes with the session.
+    expect(tap.calls).toEqual(["start", "openInbox", "user:one", "nudge", "end", "start", "user:two", "nudge", "closeInbox", "end"]);
 
     // After shutdown the old tap is gone: nothing is spooled and nothing is injected.
     await pi.emit("turn_end", { message: assistantMessage("late") });

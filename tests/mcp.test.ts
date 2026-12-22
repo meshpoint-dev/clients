@@ -63,13 +63,13 @@ async function roundtrip(s: McpServer, lines: string[]): Promise<Array<Record<st
 const rpc = (id: number, method: string, params?: unknown) => JSON.stringify({ jsonrpc: "2.0", id, method, ...(params === undefined ? {} : { params }) });
 
 describe("mcp server", () => {
-  it("negotiates the protocol, lists eight tools, ignores notifications, answers ping", async () => {
+  it("negotiates the protocol, lists ten tools, ignores notifications, answers ping", async () => {
     const out = await roundtrip(server(), [rpc(1, "initialize", { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "t", version: "1" } }), JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }), rpc(2, "ping"), rpc(3, "tools/list")]);
     expect(out).toHaveLength(3);
     expect(out[0]).toMatchObject({ id: 1, result: { protocolVersion: "2025-03-26", capabilities: { tools: {} }, serverInfo: { name: "meshpoint", version: "t" }, instructions: "do" } });
     expect(out[1]).toEqual({ jsonrpc: "2.0", id: 2, result: {} });
     const tools = (out[2]!.result as { tools: Array<{ name: string; inputSchema: { type: string } }> }).tools;
-    expect(tools.map((t) => t.name)).toEqual(["meshpoint_recall", "meshpoint_file_context", "meshpoint_items_put", "meshpoint_items_retract", "meshpoint_claim", "meshpoint_release", "meshpoint_who", "meshpoint_items_confirm"]);
+    expect(tools.map((t) => t.name)).toEqual(["meshpoint_recall", "meshpoint_file_context", "meshpoint_items_put", "meshpoint_items_retract", "meshpoint_claim", "meshpoint_release", "meshpoint_who", "meshpoint_send", "meshpoint_inbox", "meshpoint_items_confirm"]);
     expect(tools.every((t) => t.inputSchema.type === "object")).toBe(true);
     const unknown = await roundtrip(server(), [rpc(4, "initialize", { protocolVersion: "1999-01-01" })]);
     expect(unknown[0]).toMatchObject({ result: { protocolVersion: "2025-06-18" } });
