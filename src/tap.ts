@@ -12,6 +12,7 @@ import { sourceTag, renderClaimBlock, budgetLine, detailsOf, instructionFiles, i
 import { shortId } from "./items.js";
 import { INBOX_CHECK_MS, INBOX_WAIT_MS, renderMessages, SOCKET_RETRY_MS, type InboxLog } from "./inbox.js";
 import { renderFrozen, type Handoffs } from "./handoff.js";
+import type { RelayPending } from "./relay.js";
 import { commitOf } from "./changes.js";
 import { renderRecovery } from "./recovery.js";
 import { directDependencies } from "./lockfile.js";
@@ -87,6 +88,8 @@ export interface TapCoreDeps {
   pane?: string;
   // Shows a waiting handoff offer on the terminal (Rex OSC 7501). Absent: nothing shown.
   notify?: (msg: string) => void;
+  // Messages the relay took for this checkout and left for the hooks. Absent: no relay here.
+  relayPending?: RelayPending;
 }
 
 // The slice of a WebSocket the inbox uses.
@@ -376,8 +379,10 @@ export class Tap {
   // session unless forced (prompt, session start), never waited on for long, written to the local
   // log before they are rendered, and rendered as what a teammate said. "" when there is nothing.
   async inbox(force = false): Promise<string> {
+    // What the relay already took for this checkout (logged there) rides every hook, throttle or not.
+    const held = this.deps.relayPending?.take(this.repo.root) ?? [];
     const last = this.deps.checkpoints.lastInboxCheck(this.deps.session);
-    if (!force && this.now() - last < INBOX_CHECK_MS) return "";
+    if (!force && this.now() - last < INBOX_CHECK_MS) return held.length > 0 ? renderMessages(held, 0, this.now()) : "";
     this.deps.checkpoints.markInboxCheck(this.deps.session, this.now());
     return this.timed("inbox", async () => {
       const got = await Promise.race([
@@ -386,12 +391,12 @@ export class Tap {
           .catch(() => null),
         new Promise<null>((r) => setTimeout(() => r(null), INBOX_WAIT_MS)),
       ]);
-      if (!got || !Array.isArray(got.messages)) return { out: "", reached: false };
+      if (!got || !Array.isArray(got.messages)) return { out: held.length > 0 ? renderMessages(held, 0, this.now()) : "", reached: false };
       for (const m of got.messages) {
         this.deps.inboxLog?.append(m);
         if (m.handoff) this.deps.notify?.(`@${m.from_handle} hands you a session: meshpoint take ${m.handoff}`);
       }
-      return { out: renderMessages(got.messages, got.more ?? 0, this.now()), reached: true };
+      return { out: renderMessages([...held, ...got.messages], got.more ?? 0, this.now()), reached: true };
     });
   }
 

@@ -34,6 +34,7 @@ import { ackInbox, InboxLog, listInbox, listMembers, renderInbox, renderMembers,
 import { executeHandoff, findTranscript, Handoffs, renderHandoff, renderNow, renderTaken, takeHandoff, type ArmMark } from "./handoff.js";
 import { spawnHandoffProcess } from "./handoff-process.js";
 import { liveTestEvidence } from "./changes.js";
+import { installRelay, readClaudeSessions, claudeSessionsDir, Relay, RelayPending, RELAY_SCAN_MS, relayState, renderRelayStatus, uninstallRelay } from "./relay.js";
 import { clearRex, notifyRex, rexPane } from "./rex.js";
 import { hostname } from "node:os";
 import { createInterface } from "node:readline";
@@ -194,6 +195,11 @@ const USAGE = `meshpoint <command>
   now [--json]                             the fleet: who is running what, where, in which state; offers
                                            waiting to be taken; claims held
   machine [<label>]                        this machine's label in the fleet (default: the hostname)
+  relay [status|run|install|uninstall]     the relay: a user service that holds an inbox socket for each
+                                           live Claude Code session here and writes a message into the
+                                           session's own socket (read between tool calls; a handoff offer
+                                           wakes an idle session). install writes a systemd user unit or
+                                           launchd agent and starts it; without it hooks deliver as before
   claim [--session <id>] <id>...           hold todo or status items for this session: a teammate about
                                            to edit a file they name hears who is on it and why; a claim
                                            lapses after two idle hours or when the item is retracted or
@@ -549,6 +555,7 @@ async function main(argv: string[]): Promise<number> {
       if (rest[0] === "ack") {
         const ids = rest.slice(1).filter((a) => !a.startsWith("--"));
         console.log(JSON.stringify(await withAuth(config, (c) => ackInbox(ids, { config: c, repo }))));
+        clearRex();
         return 0;
       }
       const sent = rest.includes("--sent");
@@ -649,6 +656,49 @@ async function main(argv: string[]): Promise<number> {
       const config = await requireConfig();
       const fleet = await withAuth(config, (c) => fleetClient(c, repoContext(process.cwd())).now());
       console.log(rest.includes("--json") ? JSON.stringify(fleet) : renderNow(fleet));
+      return 0;
+    }
+    case "relay": {
+      const sub = rest[0] ?? "status";
+      if (sub === "install") {
+        const out = installRelay();
+        console.log(`${out.detail}: ${out.file}`);
+        return out.started ? 0 : 1;
+      }
+      if (sub === "uninstall") {
+        const out = uninstallRelay();
+        console.log(out.removed ? `relay service removed: ${out.file}` : `no relay service at ${out.file}`);
+        return 0;
+      }
+      if (sub === "status") {
+        const r = relayState(stateDir());
+        console.log(rest.includes("--json") ? JSON.stringify(r) : renderRelayStatus(r));
+        return 0;
+      }
+      if (sub !== "run") throw new Error("relay takes: run, install, uninstall, status");
+      const config = await requireConfig();
+      const handoffs = new Handoffs(stateDir());
+      const relay = new Relay({
+        config,
+        stateDir: stateDir(),
+        sessions: () => readClaudeSessions(claudeSessionsDir()),
+        repo: repoContext,
+        pending: new RelayPending(stateDir()),
+        log: new InboxLog(stateDir()),
+        machine: machineLabel(config),
+        pane: (root) => handoffs.session(root)?.pane,
+        onEvent: (line) => console.log(`${new Date().toISOString()} ${line}`),
+      });
+      relay.scan();
+      const timer = setInterval(() => relay.scan(), RELAY_SCAN_MS);
+      const stop = () => {
+        clearInterval(timer);
+        relay.stop();
+        process.exit(0);
+      };
+      process.on("SIGINT", stop);
+      process.on("SIGTERM", stop);
+      await new Promise(() => undefined);
       return 0;
     }
     case "machine": {
@@ -936,6 +986,7 @@ async function main(argv: string[]): Promise<number> {
         spawnHandoff: spawnHandoffProcess,
         machine: machineLabel(c),
         notify: (msg: string) => void notifyRex(msg),
+        relayPending: new RelayPending(stateDir()),
         ...(rexPane() ? { pane: rexPane()! } : {}),
         ...(harness ? { harness } : {}),
       });

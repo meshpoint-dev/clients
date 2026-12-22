@@ -5,6 +5,7 @@ import type { Config, RepoContext, Verbosity } from "../config.js";
 import type { Health } from "../health.js";
 import type { InboxLog } from "../inbox.js";
 import type { Handoffs } from "../handoff.js";
+import type { RelayPending } from "../relay.js";
 import type { SessionCache } from "../context.js";
 import type { Spool } from "../spool.js";
 import { Tap, type LocalChecks } from "../tap.js";
@@ -102,6 +103,8 @@ export interface TapDeps {
   machine?: string;
   pane?: string;
   notify?: (msg: string) => void;
+  // Messages the relay left for this checkout's hooks.
+  relayPending?: RelayPending;
 }
 
 // One hook event in, one JSON answer out. Claude Code and Codex share the hook protocol (event
@@ -139,6 +142,7 @@ export async function runClaudeCodeTap(payload: HookPayload, deps: TapDeps): Pro
     ...(deps.machine ? { machine: deps.machine } : {}),
     ...(deps.pane ? { pane: deps.pane } : {}),
     ...(deps.notify ? { notify: deps.notify } : {}),
+    ...(deps.relayPending ? { relayPending: deps.relayPending } : {}),
   });
   tap.seen(payload.transcript_path);
 

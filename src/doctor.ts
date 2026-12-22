@@ -1,12 +1,13 @@
 // `meshpoint doctor`: is this machine ready for the mesh, and is this repo on it? Each check is
 // ok, fail or info; the command exits 1 only on a fail. Agents run this after connecting.
-import { accessSync, constants, mkdirSync, readdirSync } from "node:fs";
+import { accessSync, constants, existsSync, mkdirSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { configPath, loadConfig, PROJECT_SETTINGS_FILE, repoContext, resolveVerbosity, spoolDir, stateDir, type Config, type Environment } from "./config.js";
 import { Health, type EventHealth } from "./health.js";
 import { api, ApiError, freshConfig } from "./control.js";
 import { detectHarnesses, type Harness, type HarnessStatus } from "./detect.js";
 import { trustChecks } from "./trust.js";
+import { relayState, renderRelayStatus, serviceFile } from "./relay.js";
 import { replaySessionStart, type Runner } from "./replay.js";
 
 export type CheckStatus = "ok" | "fail" | "info";
@@ -129,6 +130,8 @@ export async function runDoctor(opts: DoctorOptions = {}): Promise<DoctorReport>
     checks.push(hooksCheck(runs));
   }
 
+  checks.push(relayCheck(stateDir(env, home), serviceFile(process.platform, home), now));
+
   const spool = spoolDir(env, home);
   try {
     mkdirSync(spool, { recursive: true, mode: 0o700 });
@@ -140,6 +143,15 @@ export async function runDoctor(opts: DoctorOptions = {}): Promise<DoctorReport>
   }
 
   return { ok: checks.every((c) => c.status !== "fail"), checks };
+}
+
+// The relay is optional: absent is information, installed as a service but not running is a failure.
+export function relayCheck(state: string, service: string, now: number, isAlive?: (pid: number) => boolean): Check {
+  const r = relayState(state, now, isAlive);
+  const installed = existsSync(service);
+  if (r.state === "running") return { id: "relay", status: "ok", detail: renderRelayStatus(r, now) };
+  if (installed) return { id: "relay", status: "fail", detail: `${renderRelayStatus(r, now)}; the service file ${service} is in place, so check the service's log` };
+  return { id: "relay", status: "info", detail: renderRelayStatus(r, now) };
 }
 
 // "41 runs in the last 24 h, all reached the platform, 180 ms per run": every hook of this
