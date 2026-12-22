@@ -55,7 +55,7 @@ export interface PiApi {
   on<E extends keyof PiEvents>(event: E, handler: (event: PiEvents[E][0], ctx: PiContext) => PiEvents[E][1] | Promise<PiEvents[E][1]>): unknown;
 }
 
-export type TapLike = Pick<Tap, "start" | "user" | "assistant" | "nudge" | "end" | "edit" | "state" | "openInbox">;
+export type TapLike = Pick<Tap, "start" | "user" | "assistant" | "nudge" | "end" | "edit" | "state" | "openInbox" | "seen" | "frozen" | "settle">;
 
 export interface PiExtensionDeps {
   open?: (session: string, cwd: string, harness?: string) => Promise<TapLike | null>;
@@ -125,6 +125,7 @@ export function meshpointExtension(pi: PiApi, deps: PiExtensionDeps = {}): void 
       paths = [];
       mail = [];
       inject = tap.start();
+      tap.seen();
       closeInbox?.();
       closeInbox = tap.openInbox((text) => mail.push(text));
     }),
@@ -133,6 +134,9 @@ export function meshpointExtension(pi: PiApi, deps: PiExtensionDeps = {}): void 
   pi.on("before_agent_start", (event) =>
     quiet(async () => {
       if (!tap || event.messageType !== "user") return undefined;
+      // pi cannot refuse a prompt; a handed-off session tells the agent to do nothing but relay.
+      const frozen = await tap.frozen();
+      if (frozen) return { message: { customType: INJECT_TYPE, content: `${frozen} Do nothing else in this session: tell the user this in one line and stop.`, display: false } };
       await tap.state("working");
       await tap.user(event.prompt);
       const start = inject ? await inject : "";
@@ -178,9 +182,11 @@ export function meshpointExtension(pi: PiApi, deps: PiExtensionDeps = {}): void 
       const touched = [...new Set(paths)];
       texts = [];
       paths = [];
-      if (!text && touched.length === 0) return undefined;
-      await tap.assistant(text, touched);
-      entries.push({ role: "assistant", text, paths: touched, at: now() });
+      if (text || touched.length > 0) {
+        await tap.assistant(text, touched);
+        entries.push({ role: "assistant", text, paths: touched, at: now() });
+      }
+      tap.settle();
       return undefined;
     }),
   );

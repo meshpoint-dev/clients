@@ -633,7 +633,7 @@ describe("team inbox in the hook tap", () => {
       const got: string[] = [];
       const close = tap.openInbox((text) => got.push(text));
       expect(sockets).toHaveLength(1);
-      expect(sockets[0]!.url).toBe("wss://api.test/v1/inbox/socket?project=github.com--acme--web&branch=master&session=s1&agent=pi");
+      expect(sockets[0]!.url).toBe("wss://api.test/v1/inbox/socket?project=github.com--acme--web&branch=master&session=s1&agent=pi&harness=pi");
       expect(sockets[0]!.headers.authorization).toBe("Bearer tok");
       sockets[0]!.listeners.message![0]!({ data: JSON.stringify({ type: "message", message }) });
       sockets[0]!.listeners.message![0]!({ data: "not json" });

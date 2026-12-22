@@ -31,6 +31,12 @@ import { detectHarnesses, renderDetected } from "./detect.js";
 import { renderDoctor, runDoctor } from "./doctor.js";
 import { claimItems, releaseItems, renderClaimReceipt, renderWho, whoPath, blameItem, branchItems, confirmItems, type ItemScope, meContext, orgContext, parseItemArgs, parseItems, putItems, renderBlame, renderReceipt, renderWhy, retractItems, upstreamContext, whyPath } from "./items.js";
 import { ackInbox, InboxLog, listInbox, listMembers, renderInbox, renderMembers, renderSendResult, sendMessage } from "./inbox.js";
+import { executeHandoff, findTranscript, Handoffs, renderHandoff, renderNow, renderTaken, takeHandoff, type ArmMark } from "./handoff.js";
+import { spawnHandoffProcess } from "./handoff-process.js";
+import { clearRex, notifyRex, rexPane } from "./rex.js";
+import { hostname } from "node:os";
+import { createInterface } from "node:readline";
+import { MeshpointClient } from "@meshpoint/sdk";
 import { importOffer } from "./import/offer.js";
 import { applyProposalFile, DEFAULT_SINCE_DAYS, importSessions } from "./import/run.js";
 import { AGENTS_FILE, exportConventions, exportOrgBlock, hasBlock, writeContext } from "./agents-md.js";
@@ -169,6 +175,24 @@ const USAGE = `meshpoint <command>
                                            or those you sent (--all: every member's, admins and owners)
   inbox ack <id>...                        mark received messages read (ids or their first 8 characters)
   members                                  the organization's members with their handles
+  handoff [@<handle>[/<machine>] | @me/<machine>]
+          [--title <text>] [--with-untracked] [--now]
+                                           hand this checkout's live session to a teammate or to another
+                                           of your machines (Team and Pro): its transcript, the commits
+                                           not on origin and the uncommitted changes travel encrypted;
+                                           untracked files only with --with-untracked, secret-shaped
+                                           files never. Moves when the current turn ends (--now: at
+                                           once); this session then refuses prompts until continue or
+                                           keep. Without a handle: where this checkout's handoff stands
+  take <id> [--yes] [--dir <path>] [--as <harness>] [--repo <path>] [--no-rex]
+                                           take a handoff into a new worktree next to this clone, on its
+                                           branch, resume it natively (same harness) or from a context
+                                           packet, and open it in a Rex tab when Rex is here
+  keep [<id>]                              take an untaken offer back, or cancel one that is armed
+  continue [<id>]                          go on here in a fork after handing the session off
+  now [--json]                             the fleet: who is running what, where, in which state; offers
+                                           waiting to be taken; claims held
+  machine [<label>]                        this machine's label in the fleet (default: the hostname)
   claim [--session <id>] <id>...           hold todo or status items for this session: a teammate about
                                            to edit a file they name hears who is on it and why; a claim
                                            lapses after two idle hours or when the item is retracted or
@@ -220,6 +244,19 @@ ${IMPORT_USAGE}  tap claude-code | codex | cursor | antigravity [<event>] | open
 
 
 const TAP_HARNESSES = new Set(["claude-code", "codex", "cursor", "antigravity", "openclaw", "kiro"]);
+
+function machineLabel(config: Config): string {
+  return config.machine ?? hostname();
+}
+
+function handoffDeps(config: Config, handoffs: Handoffs) {
+  return { config, machine: machineLabel(config), handoffs, workDir: path.join(stateDir(), "handoffs", "work", randomUUID()) };
+}
+
+// Fleet and handoff reads need a client; outside a checkout the project is a placeholder.
+function fleetClient(config: Config, repo: { project: string; branch: string } | null): MeshpointClient {
+  return new MeshpointClient({ baseUrl: config.baseUrl, token: config.token, project: repo?.project ?? "_", branch: repo?.branch ?? "_" });
+}
 
 function flag(args: string[], name: string): string | undefined {
   const i = args.indexOf(name);
@@ -517,6 +554,105 @@ async function main(argv: string[]): Promise<number> {
       console.log(rest.includes("--json") ? JSON.stringify({ members }) : renderMembers(members));
       return 0;
     }
+    case "handoff": {
+      const config = await requireConfig();
+      const handoffs = new Handoffs(stateDir());
+      if (rest[0] === "--execute") {
+        // The detached process a hook started at turn end.
+        const arm = rest[1] ? handoffs.armed(rest[1]) : null;
+        if (!arm) return 0;
+        await withAuth(config, (c) => executeHandoff(arm, handoffDeps(c, handoffs)));
+        return 0;
+      }
+      const repo = repoContext(process.cwd());
+      if (!repo) throw new Error("not inside a git repo with an origin remote");
+      const valued = new Set(["--title", "--session", "--transcript", "--harness"]);
+      const to = rest.find((a, i) => !a.startsWith("--") && !(i > 0 && valued.has(rest[i - 1]!)));
+      if (!to) {
+        const cur = handoffs.current(repo.root);
+        const lines: string[] = [];
+        if (cur?.armed) lines.push(`armed: session ${cur.session.slice(0, 8)} (${cur.armed.harness}) moves to ${cur.armed.to} when its turn ends; meshpoint keep cancels`);
+        if (cur?.frozen) {
+          const h = await withAuth(config, (c) => fleetClient(c, repo).handoff(cur.frozen!.id)).catch(() => null);
+          lines.push(h ? renderHandoff(h.handoff) : `frozen: handed to ${cur.frozen.to}; the platform could not be reached`);
+        }
+        if (!cur?.armed && !cur?.frozen) lines.push(`nothing armed or frozen for this checkout${cur ? ` (live session ${cur.session.slice(0, 8)})` : " (no live session seen here in the last six hours)"}`);
+        const list = await withAuth(config, (c) => fleetClient(c, repo).handoffs());
+        for (const h of list.handoffs.slice(0, 10)) lines.push(renderHandoff(h));
+        console.log(rest.includes("--json") ? JSON.stringify({ current: cur, handoffs: list.handoffs }) : lines.join("\n"));
+        return 0;
+      }
+      const session = flag(rest, "--session");
+      const mark = session ? { session, harness: flag(rest, "--harness") ?? "claude-code", transcript: flag(rest, "--transcript"), at: Date.now() } : handoffs.session(repo.root);
+      if (!mark) throw new Error("no live session seen in this checkout in the last six hours; the hooks record one at each prompt, or pass --session <id> [--harness <name>] [--transcript <path>]");
+      const transcript = mark.transcript ?? findTranscript(mark.harness, mark.session) ?? undefined;
+      const arm: ArmMark = { to, title: flag(rest, "--title") ?? "", withUntracked: rest.includes("--with-untracked"), root: repo.root, session: mark.session, harness: mark.harness, ...(transcript ? { transcript } : {}), at: Date.now() };
+      if (rest.includes("--now")) {
+        const h = await withAuth(config, (c) => executeHandoff(arm, handoffDeps(c, handoffs)));
+        console.log(rest.includes("--json") ? JSON.stringify({ handoff: h }) : `${renderHandoff(h)}\nThis session refuses prompts until meshpoint continue (fork) or meshpoint keep (take it back while untaken).`);
+        return 0;
+      }
+      handoffs.arm(arm);
+      console.log(`armed: this ${mark.harness} session (${mark.session.slice(0, 8)}) moves to ${to} when its current turn ends${transcript ? "" : "; no transcript found for it, so only the commits and changes travel"}. meshpoint handoff --now moves it at once; meshpoint keep cancels.`);
+      return 0;
+    }
+    case "take": {
+      const id = rest.find((a, i) => !a.startsWith("--") && !(i > 0 && ["--dir", "--as", "--repo"].includes(rest[i - 1]!)));
+      if (!id) throw new Error("take needs the handoff id from the offer: meshpoint take <id>");
+      const config = await requireConfig();
+      const handoffs = new Handoffs(stateDir());
+      const confirm = process.stdin.isTTY
+        ? async (text: string) => {
+            const rl = createInterface({ input: process.stdin, output: process.stdout });
+            const answer = await new Promise<string>((r) => rl.question(`${text}\nTake it into a new worktree next to this clone? [y/N] `, r));
+            rl.close();
+            return /^y(es)?$/i.test(answer.trim());
+          }
+        : undefined;
+      const out = await withAuth(config, (c) => takeHandoff(id, { ...handoffDeps(c, handoffs), cwd: process.cwd(), ...(confirm ? { confirm } : {}) }, { yes: rest.includes("--yes"), noRex: rest.includes("--no-rex"), ...(flag(rest, "--dir") ? { dir: flag(rest, "--dir")! } : {}), ...(flag(rest, "--as") ? { as: flag(rest, "--as")! } : {}), ...(flag(rest, "--repo") ? { repo: flag(rest, "--repo")! } : {}) }));
+      clearRex();
+      console.log(rest.includes("--json") ? JSON.stringify(out) : renderTaken(out));
+      return 0;
+    }
+    case "keep":
+    case "continue": {
+      const config = await requireConfig();
+      const handoffs = new Handoffs(stateDir());
+      const repo = repoContext(process.cwd());
+      const given = rest.find((a) => !a.startsWith("--"));
+      const cur = repo ? handoffs.current(repo.root) : null;
+      if (cmd === "keep" && !given && cur?.armed && !cur.frozen) {
+        handoffs.disarm(cur.session);
+        console.log(`disarmed: session ${cur.session.slice(0, 8)} stays here`);
+        return 0;
+      }
+      const id = given ?? cur?.frozen?.id;
+      if (!id) throw new Error(`${cmd} needs a handoff id, or a checkout whose session was handed off`);
+      const client = fleetClient(config, repo);
+      const { handoff } = await withAuth(config, async (c) => (cmd === "keep" ? fleetClient(c, repo).handoffKeep(id) : fleetClient(c, repo).handoffContinue(id)));
+      if (cur?.frozen?.id === id) handoffs.thaw(cur.session);
+      void client;
+      const hint = cmd === "continue" && handoff.harness === "claude-code" ? `\nFork it here with: claude --resume ${handoff.from_session} --fork-session` : "";
+      console.log(rest.includes("--json") ? JSON.stringify({ handoff }) : `${renderHandoff(handoff)}${hint}`);
+      return 0;
+    }
+    case "now": {
+      const config = await requireConfig();
+      const fleet = await withAuth(config, (c) => fleetClient(c, repoContext(process.cwd())).now());
+      console.log(rest.includes("--json") ? JSON.stringify(fleet) : renderNow(fleet));
+      return 0;
+    }
+    case "machine": {
+      const config = await requireConfig();
+      const label = rest.find((a) => !a.startsWith("--"));
+      if (!label) {
+        console.log(`${machineLabel(config)}${config.machine ? "" : " (the hostname; meshpoint machine <label> renames it)"}`);
+        return 0;
+      }
+      if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(label)) throw new Error("a machine label is letters, digits, dots, hyphens and underscores, 64 at most");
+      console.log(`machine ${label} written to ${saveConfig({ ...config, machine: label })}`);
+      return 0;
+    }
     case "who": {
       const target = rest.find((a) => !a.startsWith("--"));
       const config = await requireConfig();
@@ -787,6 +923,11 @@ async function main(argv: string[]): Promise<number> {
         local: (root: string) => localChecks(root, harness),
         health: new Health(stateDir()),
         inboxLog: new InboxLog(stateDir()),
+        handoffs: new Handoffs(stateDir()),
+        spawnHandoff: spawnHandoffProcess,
+        machine: machineLabel(c),
+        notify: (msg: string) => void notifyRex(msg),
+        ...(rexPane() ? { pane: rexPane()! } : {}),
         ...(harness ? { harness } : {}),
       });
       // Each harness has its own "do nothing" answer, needed even without a login.

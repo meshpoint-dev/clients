@@ -57,6 +57,9 @@ function fakeTap(over: Partial<TapLike> = {}): TapLike & { calls: string[]; entr
       calls.push("openInbox");
       return () => calls.push("closeInbox");
     }),
+    seen: vi.fn(() => undefined),
+    frozen: vi.fn(async () => ""),
+    settle: vi.fn(() => undefined),
     ...over,
   };
   return tap;

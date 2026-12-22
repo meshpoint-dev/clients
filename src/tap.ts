@@ -11,6 +11,7 @@ import type { Health } from "./health.js";
 import { sourceTag, renderClaimBlock, budgetLine, detailsOf, instructionFiles, instructionTokens, itemsForFile, PRECEDENCE_LINE, renderEditNotice, renderImportNudge, staleForFile, type SessionCache } from "./context.js";
 import { shortId } from "./items.js";
 import { INBOX_CHECK_MS, INBOX_WAIT_MS, renderMessages, SOCKET_RETRY_MS, type InboxLog } from "./inbox.js";
+import { renderFrozen, type Handoffs } from "./handoff.js";
 import { renderRecovery } from "./recovery.js";
 import { directDependencies } from "./lockfile.js";
 import type { Spool, SpooledTurn } from "./spool.js";
@@ -73,6 +74,15 @@ export interface TapCoreDeps {
   inboxLog?: InboxLog;
   // Opens the inbox WebSocket; tests pass a fake. Absent: the runtime's WebSocket.
   websocket?: (url: string, headers: Record<string, string>) => InboxSocket;
+  // Session handoff records (which session is live here, armed, frozen, packets). Absent: no handoffs.
+  handoffs?: Handoffs;
+  // Starts the detached process that carries out an armed handoff once the turn ends.
+  spawnHandoff?: (session: string) => void;
+  // This machine's label and the Rex pane the harness runs in, sent with every inbox call.
+  machine?: string;
+  pane?: string;
+  // Shows a waiting handoff offer on the terminal (Rex OSC 7501). Absent: nothing shown.
+  notify?: (msg: string) => void;
 }
 
 // The slice of a WebSocket the inbox uses.
@@ -177,6 +187,9 @@ export class Tap {
       // Messages teammates sent while no session of this user's was listening.
       const mail = await this.inbox(true);
       if (mail) text = [text, mail].filter(Boolean).join("\n\n");
+      // A handed-over session landing in a harness that cannot resume the transcript: its context packet, once.
+      const packet = this.deps.handoffs?.takePacket(this.repo.root);
+      if (packet) text = [text, packet].filter(Boolean).join("\n\n");
       await this.flush(false);
       await Promise.race([sent, new Promise<void>((r) => setTimeout(r, VERIFY_SEND_WAIT_MS))]);
       return { out: text, reached: true };
@@ -364,14 +377,55 @@ export class Tap {
     return this.timed("inbox", async () => {
       const got = await Promise.race([
         this.client(this.repo.branch)
-          .inbox({ agent: this.deps.harness ?? this.config.agent ?? "" })
+          .inbox(this.taker())
           .catch(() => null),
         new Promise<null>((r) => setTimeout(() => r(null), INBOX_WAIT_MS)),
       ]);
       if (!got || !Array.isArray(got.messages)) return { out: "", reached: false };
-      for (const m of got.messages) this.deps.inboxLog?.append(m);
+      for (const m of got.messages) {
+        this.deps.inboxLog?.append(m);
+        if (m.handoff) this.deps.notify?.(`@${m.from_handle} hands you a session: meshpoint take ${m.handoff}`);
+      }
       return { out: renderMessages(got.messages, got.more ?? 0, this.now()), reached: true };
     });
+  }
+
+  // What this session says about itself on inbox calls: the harness, the machine, the presence
+  // state and the Rex pane, for the fleet view and for handoffs aimed at one machine.
+  private taker(): { agent: string; machine?: string; harness?: string; state?: string; pane?: string } {
+    const harness = this.deps.harness ?? this.config.agent ?? "";
+    const state = this.deps.checkpoints.presenceState(this.deps.session);
+    return { agent: harness, ...(this.deps.machine ? { machine: this.deps.machine } : {}), ...(harness ? { harness } : {}), ...(state ? { state } : {}), ...(this.deps.pane ? { pane: this.deps.pane } : {}) };
+  }
+
+  // The hooks record which session is live in this checkout, so `meshpoint handoff` knows what to move.
+  seen(transcript?: string): void {
+    if (!this.deps.handoffs || this.deps.session === "unknown") return;
+    this.deps.handoffs.seen(this.repo.root, { session: this.deps.session, harness: this.deps.harness ?? this.config.agent ?? "unknown", ...(transcript ? { transcript } : {}), ...(this.deps.pane ? { pane: this.deps.pane } : {}) }, this.now());
+  }
+
+  // A session handed off refuses the next prompt with this reason; empty when it may go on. An
+  // offer that expired or was kept back thaws the session here.
+  async frozen(): Promise<string> {
+    const mark = this.deps.handoffs?.frozen(this.deps.session);
+    if (!mark || !this.deps.handoffs) return "";
+    const got = await Promise.race([
+      this.client(this.repo.branch)
+        .handoff(mark.id)
+        .then((r) => r.handoff)
+        .catch(() => null),
+      new Promise<null>((r) => setTimeout(() => r(null), INBOX_WAIT_MS)),
+    ]);
+    if (got && (got.state === "expired" || got.state === "kept")) {
+      this.deps.handoffs.thaw(this.deps.session);
+      return "";
+    }
+    return renderFrozen(mark, got, this.now());
+  }
+
+  // The turn ended: an armed handoff is carried out now, by a process that outlives this hook.
+  settle(): void {
+    if (this.deps.handoffs?.armed(this.deps.session)) this.deps.spawnHandoff?.(this.deps.session);
   }
 
   // A long-lived tap (pi, opencode) holds a socket to the inbox and gets each message the moment it
@@ -383,7 +437,7 @@ export class Tap {
     const connect = () => {
       if (closed) return;
       try {
-        const { url, headers } = this.client(this.repo.branch).inboxSocket({ agent: this.deps.harness ?? this.config.agent ?? "" });
+        const { url, headers } = this.client(this.repo.branch).inboxSocket(this.taker());
         const ws = (this.deps.websocket ?? defaultWebSocket)(url, headers);
         socket = ws;
         ws.addEventListener("message", (event) => {

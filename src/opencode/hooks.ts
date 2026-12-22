@@ -67,6 +67,8 @@ interface SessionState {
   // Teammates' messages from the inbox socket, shown on the next tool result or model request.
   mail: string[];
   closeInbox: (() => void) | null;
+  // The reason this handed-off session refuses to go on, pushed into the system prompt.
+  frozen: string;
   agent?: string;
   model?: OpencodeModel;
 }
@@ -124,12 +126,16 @@ export function createOpencodeHooks(deps: OpencodeHookDeps): OpencodeHooks {
       nudge: null,
       mail: [],
       closeInbox: null,
+      frozen: "",
     };
     s.opened = deps
       .openTap(id, cwd, "opencode")
       .then((tap) => {
         s.tap = tap;
-        if (tap) s.closeInbox = tap.openInbox((text) => s.mail.push(text));
+        if (tap) {
+          tap.seen();
+          s.closeInbox = tap.openInbox((text) => s.mail.push(text));
+        }
       })
       .catch(() => undefined);
     s.started = start(s);
@@ -197,6 +203,8 @@ export function createOpencodeHooks(deps: OpencodeHookDeps): OpencodeHooks {
       const text = partsText(output.parts);
       s.paths = [];
       await enqueue(s, async (tap) => {
+        s.frozen = await tap.frozen();
+        if (s.frozen) return;
         await tap.state("working");
         await tap.user(text);
         // The nudge is decided at the prompt and delivered hidden, through the system prompt below.
@@ -209,6 +217,7 @@ export function createOpencodeHooks(deps: OpencodeHookDeps): OpencodeHooks {
       if (!s) return;
       await Promise.race([s.started, sleep(deps.injectWaitMs ?? INJECT_WAIT_MS)]);
       if (s.inject) output.system.push(s.inject);
+      if (s.frozen) output.system.push(`${s.frozen} Do nothing else in this session: tell the user this in one line and stop.`);
       if (s.nudge) {
         output.system.push(s.nudge);
         s.nudge = null;
@@ -223,6 +232,7 @@ export function createOpencodeHooks(deps: OpencodeHookDeps): OpencodeHooks {
       const text = output.text.trim();
       const paths = s.paths;
       s.paths = [];
+      s.tap?.settle();
       if (!text && paths.length === 0) return;
       const last = s.entries.at(-1);
       const samePart = Boolean(last && s.lastMessage === input.messageID);

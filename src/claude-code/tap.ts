@@ -4,6 +4,7 @@ import { patchFilePaths } from "../codex/transcript.js";
 import type { Config, RepoContext, Verbosity } from "../config.js";
 import type { Health } from "../health.js";
 import type { InboxLog } from "../inbox.js";
+import type { Handoffs } from "../handoff.js";
 import type { SessionCache } from "../context.js";
 import type { Spool } from "../spool.js";
 import { Tap, type LocalChecks } from "../tap.js";
@@ -94,6 +95,13 @@ export interface TapDeps {
   inboxLog?: InboxLog;
   // Overrides the project file and user config; tests and in-process callers.
   verbosity?: Verbosity;
+  // Session handoff records and the process that carries an armed handoff out at turn end.
+  handoffs?: Handoffs;
+  spawnHandoff?: (session: string) => void;
+  // This machine's label and the Rex pane, for the fleet view.
+  machine?: string;
+  pane?: string;
+  notify?: (msg: string) => void;
 }
 
 // One hook event in, one JSON answer out. Claude Code and Codex share the hook protocol (event
@@ -126,7 +134,13 @@ export async function runClaudeCodeTap(payload: HookPayload, deps: TapDeps): Pro
     ...(deps.harness ? { harness: deps.harness } : {}),
     ...(deps.inboxLog ? { inboxLog: deps.inboxLog } : {}),
     ...(deps.verbosity ? { verbosity: deps.verbosity } : {}),
+    ...(deps.handoffs ? { handoffs: deps.handoffs } : {}),
+    ...(deps.spawnHandoff ? { spawnHandoff: deps.spawnHandoff } : {}),
+    ...(deps.machine ? { machine: deps.machine } : {}),
+    ...(deps.pane ? { pane: deps.pane } : {}),
+    ...(deps.notify ? { notify: deps.notify } : {}),
   });
+  tap.seen(payload.transcript_path);
 
   const transcript = (): TranscriptEntry[] => {
     if (!payload.transcript_path) return [];
@@ -150,6 +164,9 @@ export async function runClaudeCodeTap(payload: HookPayload, deps: TapDeps): Pro
       return text ? JSON.stringify({ hookSpecificOutput: { hookEventName: event, additionalContext: text } }) : "{}";
     }
     case "UserPromptSubmit": {
+      // A session handed to a teammate stays where it is; the user forks it or takes it back.
+      const frozen = await tap.frozen();
+      if (frozen) return JSON.stringify({ decision: "block", reason: frozen });
       await tap.state("working");
       await tap.user(payload.prompt ?? "");
       // The nudge answers the replies already given, so the agent writes its items as the first
@@ -190,6 +207,7 @@ export async function runClaudeCodeTap(payload: HookPayload, deps: TapDeps): Pro
       const turn = lastAssistantTurn(entries);
       await tap.assistant(turn?.text ?? "", turn?.paths ?? []);
       await tap.state("idle");
+      tap.settle();
       return "{}";
     }
     // Teammates see a blocked agent (a permission prompt nobody has answered) or an idle one.

@@ -17,6 +17,9 @@ export interface Config {
   agent?: string;
   // How much the hooks say in the user's view; absent means quiet. A project file overrides it.
   verbosity?: Verbosity;
+  // This machine's label in the fleet view and in `@handle/<machine>` handoff targets; the hostname
+  // until `meshpoint machine <label>` sets it.
+  machine?: string;
 }
 
 // quiet: nudges never show in the user's view and the agent says nothing about a checkpoint.

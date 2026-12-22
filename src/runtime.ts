@@ -3,7 +3,11 @@ import { loadConfig, repoContext, spoolDir, stateDir } from "./config.js";
 import { SessionCache } from "./context.js";
 import { freshConfig } from "./control.js";
 import { Health } from "./health.js";
+import { Handoffs } from "./handoff.js";
 import { InboxLog } from "./inbox.js";
+import { notifyRex, rexPane } from "./rex.js";
+import { spawnHandoffProcess } from "./handoff-process.js";
+import { hostname } from "node:os";
 import { Spool } from "./spool.js";
 import { localChecks, Tap } from "./tap.js";
 import { Touched } from "./touched.js";
@@ -30,6 +34,11 @@ export async function openTap(session: string, cwd: string, harness?: string): P
     refresh: () => freshConfig(config, { force: true }).catch(() => null),
     health: new Health(stateDir()),
     inboxLog: new InboxLog(stateDir()),
+    handoffs: new Handoffs(stateDir()),
+    spawnHandoff: spawnHandoffProcess,
+    machine: config.machine ?? hostname(),
+    notify: (msg: string) => void notifyRex(msg),
+    ...(rexPane() ? { pane: rexPane()! } : {}),
     ...(harness ? { harness } : {}),
   });
 }
