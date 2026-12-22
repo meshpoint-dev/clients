@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.55.2
+
+The relay finds a session's terminal for the Rex record through `/proc/<pid>/stat` (the controlling terminal's device number), which a user service may read; the stdout link under `/proc/<pid>/fd` is refused to a service by the ptrace scope, so the mark never appeared when the relay ran under systemd (2026-12-22).
+
 ## 1.55.1
 
 `meshpoint relay install` and `uninstall` run `systemctl --user` against the user's real runtime directory (`/run/user/<uid>`) when its bus socket is there. A terminal multiplexer that sets `XDG_RUNTIME_DIR` to its own directory (Rex) otherwise left systemctl without a user bus, so the unit was written but never started. The unit's `ExecStart` now names the CLI's entry file itself rather than the `bin/` symlink (2026-12-22).

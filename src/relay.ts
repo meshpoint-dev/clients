@@ -192,11 +192,33 @@ export class RelayPending {
   }
 }
 
-// The terminal a process writes to, for the Rex record: Linux reads the process's stdout link, macOS
-// asks ps. Null when there is none (a session run from a hook or a service).
+// The controlling terminal's device number from /proc/<pid>/stat (field 7, after the command name)
+// as a /dev path: pseudo terminals are majors 136 to 143, consoles major 4.
+export function ttyFromStat(stat: string): string | null {
+  const after = stat.lastIndexOf(") ");
+  if (after < 0) return null;
+  const nr = Number(stat.slice(after + 2).split(" ")[4]);
+  if (!Number.isFinite(nr) || nr <= 0) return null;
+  const major = ((nr >> 8) & 0xfff) | ((nr >>> 0) / 0x100000000 > 0 ? Math.floor(nr / 0x100000000) & ~0xfff : 0);
+  const minor = (nr & 0xff) | ((nr >> 12) & ~0xff);
+  if (major >= 136 && major <= 143) return `/dev/pts/${(major - 136) * 256 + minor}`;
+  if (major === 4) return `/dev/tty${minor}`;
+  return null;
+}
+
+// The terminal a process writes to, for the Rex record. Linux reads the controlling terminal from
+// /proc/<pid>/stat, which any process of the user may read (the fd links under /proc/<pid>/fd are
+// refused to a service by the ptrace scope), then the stdout link; macOS asks ps. Null when there
+// is none (a session run from a hook or a service).
 export function ttyOf(pid: number, platform: NodeJS.Platform = process.platform): string | null {
   try {
     if (platform === "linux") {
+      try {
+        const fromStat = ttyFromStat(readFileSync(`/proc/${pid}/stat`, "utf8"));
+        if (fromStat) return fromStat;
+      } catch {
+        // Fall through to the link.
+      }
       const link = readlinkSync(`/proc/${pid}/fd/1`);
       return /^\/dev\/(pts\/\d+|tty[A-Za-z0-9]+)$/.test(link) ? link : null;
     }

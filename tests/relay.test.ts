@@ -23,6 +23,7 @@ import {
   renderRelayStatus,
   serviceFile,
   systemctlEnv,
+  ttyFromStat,
   systemdUnitText,
   uninstallRelay,
   type ClaudeSession,
@@ -142,6 +143,17 @@ describe("delivery policy and frames", () => {
     expect(offer).toContain("run `meshpoint take h1 --yes` yourself");
     expect(relayRexMessage(message({ handoff: "h1" }))).toBe("Meshpoint: @bob hands you a session (meshpoint take h1)");
     expect(relayRexMessage(message({ by_agent: true, from_agent: "codex" }))).toBe("Meshpoint: message 3f9c1a2b from @bob's codex");
+  });
+});
+
+describe("ttyFromStat", () => {
+  it("decodes the controlling terminal from the stat line, past a command name with spaces and parens", () => {
+    expect(ttyFromStat("1012515 (node (x) y) S 1 1 1 34818 0 0")).toBe("/dev/pts/2");
+    expect(ttyFromStat("7 (claude) S 1 7 7 34819 0")).toBe("/dev/pts/3");
+    expect(ttyFromStat("7 (claude) S 1 7 7 35074 0")).toBe("/dev/pts/258");
+    expect(ttyFromStat("7 (getty) S 1 7 7 1025 0")).toBe("/dev/tty1");
+    expect(ttyFromStat("7 (relay) S 1 7 7 0 0")).toBeNull();
+    expect(ttyFromStat("garbage")).toBeNull();
   });
 });
 
