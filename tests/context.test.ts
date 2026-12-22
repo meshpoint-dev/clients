@@ -97,7 +97,7 @@ describe("budget line", () => {
 });
 
 describe("stale items at the edit", async () => {
-  const { renderEditNotice, staleForFile, verdictSuffix } = await import("../src/context.js");
+  const { itemsForFile, renderEditNotice, staleForFile, verdictSuffix } = await import("../src/context.js");
   const base = { branch: "master", body: "b", created_at: 5, confirmations: 0, retracted: 0, provenance: "", paths: [], commit_sha: "", state: "ok" as const, verified_at: 0, stale_count: 0, key: "", superseded_by: "", confirmed_at: 0 };
   const items = [
     { ...base, id: "s1", kind: "fact" as const, title: "Old quote", refs: ["src/a.ts"] },
@@ -136,5 +136,18 @@ describe("stale items at the edit", async () => {
     expect(renderEditNotice("src/a.ts", [items[0]!, items[2]!, items[1]!], [], 10, [], details)).toBe(
       `Meshpoint, src/a.ts:\n- Possibly stale, quoted \`oldName\` no longer in src/a.ts: [fact] Old quote: b Verify, then retract s1 or write the corrected item with --supersedes s1.\n- [gotcha] Fine: b (? the line holding \`x\` in src/a.ts changed since)\n- [todo] Old todo: b\n${PRECEDENCE_LINE}`,
     );
+  });
+
+  it("leads with the platform's revert reason where this checkout reached no verdict, and drops it once it did", () => {
+    const reverted = { ...base, id: "rv", kind: "decision" as const, title: "Use KV", refs: ["src/a.ts"], commit_sha: "b".repeat(40), state: "suspect" as const, state_note: "reverted by acme/web#13" };
+    const none = new Map<string, Detail>();
+    expect(staleForFile([reverted, ...items], none, "src/a.ts", 10).map((i) => i.id)).toEqual(["rv"]);
+    expect(itemsForFile([reverted, ...items], none, "src/a.ts", 10).map((i) => i.id)).not.toContain("rv");
+    expect(renderEditNotice("src/a.ts", [reverted], [], 10, [], none)).toBe(
+      `Meshpoint, src/a.ts:\n- Possibly stale, reverted by acme/web#13: [decision] Use KV: b Verify, then confirm rv if it still holds, else retract rv or write the corrected item with --supersedes rv.\n${PRECEDENCE_LINE}`,
+    );
+    const verified = new Map<string, Detail>([["rv", { verdict: "verified" }]]);
+    expect(staleForFile([reverted], verified, "src/a.ts", 10)).toEqual([]);
+    expect(renderEditNotice("src/a.ts", [reverted], [], 10, [], verified)).toBe(`Meshpoint, src/a.ts:\n- [decision] Use KV: b\n${PRECEDENCE_LINE}`);
   });
 });

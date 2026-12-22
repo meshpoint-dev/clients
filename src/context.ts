@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:f
 import path from "node:path";
 import { isExpired, matchesGlob, type Item, type Presence } from "@meshpoint/sdk";
 import { shortId } from "./items.js";
-import { changedLine, flagged, type Detail, type Verdict } from "./verify.js";
+import { changedLine, flagged, revertedNote, type Detail, type Verdict } from "./verify.js";
 
 // Per-session state for the edit hook: the branch's items as seen at session start (with the
 // local verdicts) and the files already noticed, so one file gets one notice per session.
@@ -114,14 +114,14 @@ export const STALE_EDIT_ITEMS_MAX = 2;
 export function staleForFile(items: readonly Item[], details: ReadonlyMap<string, Detail>, filePath: string, now = Date.now()): Item[] {
   const rank = (i: Item) => (details.get(i.id)?.verdict === "stale" ? 0 : 1);
   return items
-    .filter((i) => !i.retracted && i.state !== "dropped" && i.state !== "superseded" && !isExpired(i, now) && flagged(details.get(i.id)))
+    .filter((i) => !i.retracted && i.state !== "dropped" && i.state !== "superseded" && !isExpired(i, now) && (flagged(details.get(i.id)) || revertedNote(i, details.get(i.id)?.verdict) !== null))
     .filter((i) => i.refs.includes(filePath) || i.paths.includes(filePath))
     .sort((a, b) => rank(a) - rank(b) || b.created_at - a.created_at)
     .slice(0, STALE_EDIT_ITEMS_MAX);
 }
 
 export function itemsForFile(items: readonly Item[], details: ReadonlyMap<string, Detail>, filePath: string, now = Date.now()): Item[] {
-  const live = items.filter((i) => !i.retracted && i.state !== "dropped" && i.state !== "superseded" && !isExpired(i, now) && EDIT_KINDS.has(i.kind) && !flagged(details.get(i.id)));
+  const live = items.filter((i) => !i.retracted && i.state !== "dropped" && i.state !== "superseded" && !isExpired(i, now) && EDIT_KINDS.has(i.kind) && !flagged(details.get(i.id)) && revertedNote(i, details.get(i.id)?.verdict) === null);
   const rank = (a: Item, b: Item) => (KIND_WEIGHT[b.kind] ?? 0) - (KIND_WEIGHT[a.kind] ?? 0) || b.created_at - a.created_at || b.confirmations - a.confirmations;
   const applying = live.filter((i) => i.applies !== undefined && matchesGlob(i.applies, filePath)).sort(rank).slice(0, APPLIES_ITEMS_MAX);
   const named = live
@@ -147,12 +147,16 @@ export function renderEditNotice(filePath: string, items: readonly Item[], prese
     const d = details.get(i.id);
     const id = shortId(i.id);
     // A stale item leads with the reason: the agent reads why before what. A changed line is
-    // quoted as it reads now, and a confirm is the way out when the item still holds.
+    // quoted as it reads now, and a confirm is the way out when the item still holds, as it is for
+    // an item whose change the platform saw reverted.
+    const reverted = revertedNote(i, d?.verdict);
+    const confirmAsk = `Verify, then confirm ${id} if it still holds, else retract ${id} or write the corrected item with --supersedes ${id}.`;
     if (d && flagged(d) && d.note) {
       const now = d.line !== undefined ? `, now \`${d.line}\`` : "";
-      const ask = changedLine(d) ? `Verify, then confirm ${id} if it still holds, else retract ${id} or write the corrected item with --supersedes ${id}.` : `Verify, then retract ${id} or write the corrected item with --supersedes ${id}.`;
+      const ask = changedLine(d) ? confirmAsk : `Verify, then retract ${id} or write the corrected item with --supersedes ${id}.`;
       lines.push(`- Possibly stale, ${d.note}${now}: [${i.kind}] ${i.title}: ${i.body}${tags} ${ask}`);
-    } else lines.push(`- [${i.kind}] ${i.title}: ${i.body}${tags}${verdictSuffix(i.id, details)}`);
+    } else if (reverted) lines.push(`- Possibly stale, ${reverted}: [${i.kind}] ${i.title}: ${i.body}${tags} ${confirmAsk}`);
+    else lines.push(`- [${i.kind}] ${i.title}: ${i.body}${tags}${verdictSuffix(i.id, details)}`);
   }
   if (items.length > 0) lines.push(PRECEDENCE_LINE);
   return lines.join("\n");

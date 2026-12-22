@@ -34,6 +34,17 @@ export function flagged(d: Detail | undefined): boolean {
   return d?.verdict === "stale" || changedLine(d);
 }
 
+// The platform's own reason on an item whose change was reverted: the GitHub App marks the items
+// written at a reverted pull request's commits suspect with `reverted by owner/repo#13`. No file in
+// this checkout can show that, so the mark stands wherever this checkout reached no verdict of its
+// own, and the item is listed with that reason rather than a bare `?`.
+export const REVERTED_NOTE_PREFIX = "reverted by ";
+
+export function revertedNote(item: Pick<Item, "state" | "state_note">, local?: Verdict): string | null {
+  if (local !== undefined && local !== "skipped") return null;
+  return item.state === "suspect" && item.state_note?.startsWith(REVERTED_NOTE_PREFIX) ? item.state_note : null;
+}
+
 export interface Git {
   // Runs git in the repo root; null on a non-zero exit or a failure to run.
   (args: string[]): string | null;

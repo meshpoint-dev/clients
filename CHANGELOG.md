@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.47.0
+
+Reverted changes demote their items. When a merged pull request reverts an earlier change, the GitHub App marks the items written on it suspect with the reason `reverted by owner/repo#13` (sdk 1.26.0 `Item.state_note`). The CLI treats such an item as possibly stale wherever this checkout reaches no verdict of its own: the session start lists it under "Possibly stale" with that reason, the edit notice leads with it on the files the item names and asks for a confirm or a retract, and the checkpoint nudge names it. A verified sighting still clears the mark (2026-12-21).
+
 ## 1.46.0
 
 `meshpoint doctor` reports folder trust for hooks installed in the repository (`connect --project`). Codex skips project `.codex/` files until the project is trusted and runs a hook only after its definition was reviewed; Cursor runs project hooks only in a trusted workspace; the Antigravity CLI keeps trusted folders in its settings. Each `trust:<harness>` line reads the harness's own store on disk and prints the vendor step that grants trust. Claude Code and OpenCode run hooks before trust, so they have no line (2026-12-21).

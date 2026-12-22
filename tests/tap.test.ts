@@ -160,6 +160,8 @@ describe("claude code tap", () => {
       { id: "g1aaaaaa", kind: "gotcha", title: "Lock order", body: "a before b", branch: "master", created_at: 2, confirmations: 0, retracted: 0, provenance: "", refs: ["src/lock.ts"], paths: [], commit_sha: "", state: "ok", verified_at: 0, stale_count: 0 },
       { id: "f1aaaaaa", kind: "fact", title: "Node 22", body: "ci pins it", branch: "master", created_at: 1, confirmations: 0, retracted: 0, provenance: "", refs: ["ci.yml"], paths: [], commit_sha: "", state: "ok", verified_at: 0, stale_count: 0 },
       { id: "s1aaaaaa", kind: "fact", title: "Server says suspect", body: "x", branch: "master", created_at: 1, confirmations: 0, retracted: 0, provenance: "", refs: [], paths: [], commit_sha: "", state: "suspect", verified_at: 0, stale_count: 0 },
+      // The platform demoted this one when the pull request it was written on was reverted; no file here can tell.
+      { id: "v1aaaaaa", kind: "decision", title: "Use KV for sessions", body: "x", branch: "master", created_at: 1, confirmations: 0, retracted: 0, provenance: "", refs: [], paths: [], commit_sha: "b".repeat(40), state: "suspect", state_note: "reverted by acme/web#13", verified_at: 0, stale_count: 0 },
       { id: "c1aaaaaa", kind: "convention", title: "Use rg", body: "grep is slower.", branch: "master", created_at: 1, confirmations: 0, retracted: 0, provenance: "", refs: [], paths: [], commit_sha: "", state: "ok", verified_at: 0, stale_count: 0, check: { glob: "src/**/*.ts", pattern: "\\bgrep\\b" } },
       // Left out: an old todo nobody confirmed, and an item a newer one replaced, even if a cached blob carries them.
       { id: "t0aaaaaa", kind: "todo", title: "Old todo", body: "x", branch: "master", created_at: 1, confirmations: 0, retracted: 0, provenance: "", refs: [], paths: [], commit_sha: "", state: "ok", verified_at: 0, stale_count: 0, confirmed_at: 0 },
@@ -191,7 +193,8 @@ describe("claude code tap", () => {
     expect(text.indexOf("c1aaaaaa [convention]")).toBeLessThan(text.indexOf("d1aaaaaa [decision]"));
     expect(text.indexOf(PRECEDENCE_LINE)).toBeLessThan(text.indexOf("## Team knowledge"));
     expect(text).toContain("- s1aaaaaa? [fact] Server says suspect: x");
-    expect(text).toContain("## Possibly stale (what each quotes is gone from this checkout, or the line holding it changed; verify, then confirm, retract or rewrite)\n- f1aaaaaa [fact] Node 22\n- g1aaaaaa [gotcha] Lock order: the line holding `lock` in src/lock.ts changed since");
+    expect(text).not.toContain("v1aaaaaa? [decision]");
+    expect(text).toContain("## Possibly stale (what each quotes is gone from this checkout, the line holding it changed, or the change it was written on was reverted; verify, then confirm, retract or rewrite)\n- f1aaaaaa [fact] Node 22\n- g1aaaaaa [gotcha] Lock order: the line holding `lock` in src/lock.ts changed since\n- v1aaaaaa [decision] Use KV for sessions: reverted by acme/web#13");
     expect(text).not.toContain("Node 22: ci pins it");
     expect(text).not.toContain("Old todo");
     expect(text).not.toContain("Replaced");
@@ -205,7 +208,7 @@ describe("claude code tap", () => {
     ]);
     expect(verify?.body.session).toBe("s1");
     expect(cache.loadRecall("s1")).toMatchObject({ project: "github.com--acme--web", branch: "master", verdicts: { d1aaaaaa: "verified", f1aaaaaa: "stale" }, notes: { g1aaaaaa: "the line holding `lock` in src/lock.ts changed since" }, lines: { g1aaaaaa: "const lock = 2;" } });
-    expect(cache.loadRecall("s1")?.items).toHaveLength(7);
+    expect(cache.loadRecall("s1")?.items).toHaveLength(8);
 
     // The edit hook: the changed-line item first with the line as it reads now, then cached items for the file, presence from the origin, once per file.
     fetchImpl.mockImplementation(async (input: string | URL | Request) => {

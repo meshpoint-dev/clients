@@ -14,7 +14,7 @@ import { renderRecovery } from "./recovery.js";
 import { directDependencies } from "./lockfile.js";
 import type { Spool, SpooledTurn } from "./spool.js";
 import type { Touched } from "./touched.js";
-import { gitRunner, sightings, verifyDetailed, type Detail, type Verdict } from "./verify.js";
+import { gitRunner, revertedNote, sightings, verifyDetailed, type Detail, type Verdict } from "./verify.js";
 
 // Checks that need the checkout: verification of items, the search for instruction files, and the
 // conventions the harness already reads from a committed AGENTS.md block.
@@ -273,9 +273,12 @@ export class Tap {
   private staleLine(): string {
     const cached = this.deps.cache?.loadRecall(this.deps.session);
     if (!cached) return "";
-    const stale = cached.items.filter((i) => !i.retracted && (cached.verdicts[i.id] === "stale" || cached.lines?.[i.id] !== undefined));
+    const stale = cached.items.filter((i) => !i.retracted && (cached.verdicts[i.id] === "stale" || cached.lines?.[i.id] !== undefined || revertedNote(i, cached.verdicts[i.id]) !== null));
     if (stale.length === 0) return "";
-    const shown = stale.slice(0, STALE_NUDGE_MAX).map((i) => `${shortId(i.id)} ${i.title}${cached.notes?.[i.id] ? ` (${cached.notes[i.id]})` : ""}`);
+    const shown = stale.slice(0, STALE_NUDGE_MAX).map((i) => {
+      const note = cached.notes?.[i.id] ?? revertedNote(i, cached.verdicts[i.id]);
+      return `${shortId(i.id)} ${i.title}${note ? ` (${note})` : ""}`;
+    });
     return `${stale.length} item${stale.length === 1 ? " looks" : "s look"} stale in this checkout: ${shown.join("; ")}${stale.length > STALE_NUDGE_MAX ? "; and more" : ""}. Retract each with \`meshpoint items retract <id>\`, write the corrected item with \`--supersedes <id>\`, or confirm one that still holds with \`meshpoint items confirm <id>\`.`;
   }
 
@@ -465,7 +468,8 @@ export function principlesLines(markdown: string): string[] {
 }
 
 // `changed` holds the suspect items whose quoted line changed: they join the stale list, after the
-// items whose quote is gone, since a bare `?` goes unread.
+// items whose quote is gone, since a bare `?` goes unread. Items the platform demoted because their
+// change was reverted join it last, with the platform's reason, where this checkout reached no verdict.
 export function renderInject(repo: RepoContext, recall: RecallWithPrinciples, presence: Presence[], now: number, verdicts: ReadonlyMap<string, Verdict> = new Map(), committed: CommittedConventions | null = null, stats?: InjectStats, principlesFile: string | null = null, notes: Readonly<Record<string, string>> = {}, changed: ReadonlySet<string> = new Set()): string {
   const principles = recall.principles ?? null;
   if (recall.items.length === 0 && !recall.checkpoint && presence.length === 0 && !principles) return "";
@@ -491,13 +495,14 @@ export function renderInject(repo: RepoContext, recall: RecallWithPrinciples, pr
   }
   // A blob served from the edge may predate an item's expiry or replacement; apply both rules here too.
   const current = recall.items.filter((i) => !i.retracted && i.state !== "dropped" && i.state !== "superseded" && !isExpired(i, now));
-  const stale = [...current.filter((i) => verdicts.get(i.id) === "stale"), ...current.filter((i) => changed.has(i.id) && verdicts.get(i.id) !== "stale")];
+  const reverted = (i: Item) => revertedNote(i, verdicts.get(i.id)) !== null;
+  const stale = [...current.filter((i) => verdicts.get(i.id) === "stale"), ...current.filter((i) => changed.has(i.id) && verdicts.get(i.id) !== "stale"), ...current.filter((i) => reverted(i) && !changed.has(i.id) && verdicts.get(i.id) !== "stale")];
   const live: Item[] = [];
   let used = 0;
   // Conventions the harness already read from the committed block are not repeated.
   let inFile = 0;
   for (const i of [...current].sort((a, b) => injectWeight(b) - injectWeight(a))) {
-    if (verdicts.get(i.id) === "stale" || changed.has(i.id)) continue;
+    if (verdicts.get(i.id) === "stale" || changed.has(i.id) || reverted(i)) continue;
     if (i.kind === "convention" && committed?.ids.has(i.id)) {
       inFile += 1;
       continue;
@@ -538,8 +543,11 @@ export function renderInject(repo: RepoContext, recall: RecallWithPrinciples, pr
     for (const i of own) lines.push(`- ${shortId(i.id)}${isSuspect(i, verdicts) ? "?" : ""} [${i.kind}] ${i.title}: ${i.body}`);
   }
   if (stale.length > 0) {
-    lines.push("", "## Possibly stale (what each quotes is gone from this checkout, or the line holding it changed; verify, then confirm, retract or rewrite)");
-    for (const i of stale.slice(0, STALE_LIST_MAX)) lines.push(`- ${shortId(i.id)} [${i.kind}] ${i.title}${notes[i.id] ? `: ${notes[i.id]}` : ""}`);
+    lines.push("", "## Possibly stale (what each quotes is gone from this checkout, the line holding it changed, or the change it was written on was reverted; verify, then confirm, retract or rewrite)");
+    for (const i of stale.slice(0, STALE_LIST_MAX)) {
+      const note = notes[i.id] ?? revertedNote(i, verdicts.get(i.id));
+      lines.push(`- ${shortId(i.id)} [${i.kind}] ${i.title}${note ? `: ${note}` : ""}`);
+    }
   }
   return lines.join("\n");
 }
