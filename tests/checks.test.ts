@@ -38,6 +38,9 @@ describe("convention checks", () => {
     const out = evaluateChecks(items, { stale: "stale" }, "scripts/run.sh", "set -e\ngrep -r foo .\n", 1000);
     expect(out.map((v) => [v.item.id, v.match, v.block])).toEqual([["rg", "grep", false]]);
     expect(renderViolation(out[0]!)).toBe('- Convention check, Use rg: this change contains "grep". grep is slower.');
+    // A blocking rule relayed from a teammate warns until a confirmation makes it the team's.
+    const peer = evaluateChecks([item("peer", { source: "peer", check: { glob: "*.sh", pattern: "grep", block: true } }), item("ok", { source: "peer", confirmations: 1, check: { glob: "*.sh", pattern: "grep", block: true } })], {}, "run.sh", "grep x", 1000);
+    expect(peer.map((v) => [v.item.id, v.block])).toEqual([["peer", false], ["ok", true]]);
     const blocking = evaluateChecks([item("rgb", { title: "Use rg", body: "grep is slower.", check: { glob: "*.sh", pattern: "grep", block: true } }), item("two", { title: "No -r", body: "Walk with fd.", check: { glob: "*.sh", pattern: "-r", block: true } })], {}, "run.sh", "grep -r x", 1000);
     expect(blocking.map((v) => v.block)).toEqual([true, true]);
     expect(renderBlock(blocking)).toBe('Meshpoint blocked this edit. Convention check, Use rg: this change contains "grep". grep is slower. Rewrite the change to follow the convention; an admin can retract item rgb if it is wrong. 1 more check also matches.');

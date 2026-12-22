@@ -8,7 +8,7 @@ import { detectCorrections, isCorrection, renderCorrections } from "./correction
 import type { TranscriptEntry } from "./claude-code/transcript.js";
 import { resolveVerbosity, type Config, type RepoContext, type Verbosity } from "./config.js";
 import type { Health } from "./health.js";
-import { renderClaimBlock, budgetLine, detailsOf, instructionFiles, instructionTokens, itemsForFile, PRECEDENCE_LINE, renderEditNotice, renderImportNudge, staleForFile, type SessionCache } from "./context.js";
+import { sourceTag, renderClaimBlock, budgetLine, detailsOf, instructionFiles, instructionTokens, itemsForFile, PRECEDENCE_LINE, renderEditNotice, renderImportNudge, staleForFile, type SessionCache } from "./context.js";
 import { shortId } from "./items.js";
 import { renderRecovery } from "./recovery.js";
 import { directDependencies } from "./lockfile.js";
@@ -583,29 +583,30 @@ export function renderInject(repo: RepoContext, recall: RecallWithPrinciples, pr
   const own = live.filter((i) => i.scope === undefined);
   if (orgWide.length > 0) {
     lines.push("", `## Organization-wide (${orgWide.length}; holds in every repository; first column is the item id)`);
-    for (const i of orgWide) lines.push(`- ${shortId(i.id)} [${i.kind}] ${i.title}: ${i.body}`);
+    for (const i of orgWide) lines.push(`- ${shortId(i.id)} [${i.kind}${sourceTag(i)}] ${i.title}: ${i.body}`);
   }
   // The user's personal items: how they work, in every repository; nobody else receives them.
   if (mine.length > 0) {
     lines.push("", `## Yours (${mine.length}; how you work, in every repository; only you see these; first column is the item id)`);
-    for (const i of mine) lines.push(`- ${shortId(i.id)} [${i.kind}] ${i.title}: ${i.body}`);
+    for (const i of mine) lines.push(`- ${shortId(i.id)} [${i.kind}${sourceTag(i)}] ${i.title}: ${i.body}`);
   }
   if (upstream.length > 0) {
     lines.push("", `## Upstream (${upstream.length}; about packages this checkout depends on, at the installed version; first column is the item id)`);
-    for (const i of upstream) lines.push(`- ${shortId(i.id)} [${i.kind}] ${i.package ?? i.branch}: ${i.title}: ${i.body}`);
+    for (const i of upstream) lines.push(`- ${shortId(i.id)} [${i.kind}${sourceTag(i)}] ${i.package ?? i.branch}: ${i.title}: ${i.body}`);
   }
   if (own.length > 0 || inFile > 0) {
     const marked = own.some((i) => isSuspect(i, verdicts));
     const legend = own.length > 0 ? [`first column is the item id${marked ? ", ? means a file it names moved or lines it names changed since" : ""}`] : [];
     if (inFile > 0) legend.push(`${inFile} convention${inFile === 1 ? " is" : "s are"} in ${committed!.file}`);
+    if (live.some((i) => i.source === "peer")) legend.push("peer marks what a teammate said, not verified by the writer: check it before relying on it");
     lines.push("", `## Team knowledge (${own.length > 0 ? `${own.length}; ` : ""}${legend.join("; ")})`);
-    for (const i of own) lines.push(`- ${shortId(i.id)}${isSuspect(i, verdicts) ? "?" : ""} [${i.kind}] ${i.title}: ${i.body}${i.claim_note ? ` (last ${i.claim_note})` : ""}`);
+    for (const i of own) lines.push(`- ${shortId(i.id)}${isSuspect(i, verdicts) ? "?" : ""} [${i.kind}${sourceTag(i)}] ${i.title}: ${i.body}${i.claim_note ? ` (last ${i.claim_note})` : ""}`);
   }
   if (stale.length > 0) {
     lines.push("", "## Possibly stale (what each quotes is gone from this checkout, the line holding it changed, or the change it was written on was reverted; verify, then confirm, retract or rewrite)");
     for (const i of stale.slice(0, STALE_LIST_MAX)) {
       const note = notes[i.id] ?? revertedNote(i, verdicts.get(i.id));
-      lines.push(`- ${shortId(i.id)} [${i.kind}] ${i.title}${note ? `: ${note}` : ""}`);
+      lines.push(`- ${shortId(i.id)} [${i.kind}${sourceTag(i)}] ${i.title}${note ? `: ${note}` : ""}`);
     }
   }
   return lines.join("\n");

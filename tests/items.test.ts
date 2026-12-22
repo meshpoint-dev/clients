@@ -26,6 +26,12 @@ describe("items put", () => {
       { kind: "gotcha", title: "T1", body: "B1" },
       { kind: "todo", title: "T2", body: "B2" },
     ]);
+    expect(parseItemArgs(["--item", "fact", "Tests pass", "All green.", "--source", "test", "--evidence", "npm test -> 250 passed", "--item", "gotcha", "Cache lies", "Alice said so.", "--source", "peer"])).toEqual([
+      { kind: "fact", title: "Tests pass", body: "All green.", source: "test", evidence: "npm test -> 250 passed" },
+      { kind: "gotcha", title: "Cache lies", body: "Alice said so.", source: "peer" },
+    ]);
+    expect(() => parseItemArgs(["--item", "fact", "T", "B", "--source", "test"])).toThrow(/needs --evidence/);
+    expect(() => parseItemArgs(["--item", "fact", "T", "B", "--source", "rumor"])).toThrow(/source must be one of/);
     expect(() => parseItemArgs(["--item", "gotcha", "T1"])).toThrow(/body required/);
     expect(() => parseItemArgs(["--bogus"])).toThrow(/unexpected argument/);
   });
@@ -302,6 +308,7 @@ describe("why and blame", () => {
       "edge speed",
       "",
       "by: u_ann via cli-ann",
+      "source: agent, the writing agent's own observation",
       "when: 1970-01-01T00:16:40.000Z (2h ago) at abcdef0",
       "branch: master · key store",
       "state: live, 2 confirmations, verified 2h ago",

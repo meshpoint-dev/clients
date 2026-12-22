@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { readFileSync } from "node:fs";
-import { ClaimRefused, KINDS, ME_BRANCH, ME_PROJECT, MeshpointClient, ORG_BRANCH, ORG_PROJECT, UPSTREAM_PROJECT, type Anchor, type Check, type Claim, type Item, type ItemInput, type Kind, type PutResult } from "@meshpoint/sdk";
+import { ClaimRefused, ITEM_SOURCES, KINDS, ME_BRANCH, ME_PROJECT, MeshpointClient, ORG_BRANCH, ORG_PROJECT, UPSTREAM_PROJECT, type Anchor, type Check, type Claim, type Item, type ItemInput, type ItemSource, type Kind, type PutResult } from "@meshpoint/sdk";
 import { deriveAnchors, lineRanges, parseAnchorFlag } from "./anchors.js";
 import type { Checkpoints } from "./checkpoints.js";
 import type { Config, RepoContext } from "./config.js";
@@ -36,6 +36,28 @@ export interface ItemDraft {
   applies?: string;
   // Quotes that pin the item to its files, given by hand; the rest are read from the text.
   anchors?: Array<{ path: string; text: string }>;
+  // Where the knowledge came from; absent is the agent's own observation. A test item carries
+  // evidence: the command run and what it showed.
+  source?: ItemSource;
+  evidence?: string;
+}
+
+const EVIDENCE_MAX = 1000;
+
+function withSource(d: ItemDraft, i: number | string, source: unknown): ItemDraft {
+  if (typeof source !== "string" || !(ITEM_SOURCES as readonly string[]).includes(source)) throw new Error(`item ${i}: source must be one of ${ITEM_SOURCES.join(", ")}`);
+  return { ...d, source: source as ItemSource };
+}
+
+function withEvidence(d: ItemDraft, i: number | string, evidence: unknown): ItemDraft {
+  if (typeof evidence !== "string" || !evidence.trim() || evidence.length > EVIDENCE_MAX) throw new Error(`item ${i}: evidence must be 1-${EVIDENCE_MAX} characters`);
+  return { ...d, evidence: evidence.trim() };
+}
+
+// A test item is the claim that something was run: it needs the command and what it showed.
+function checkedSource(d: ItemDraft, i: number | string): ItemDraft {
+  if (d.source === "test" && !d.evidence) throw new Error(`item ${i}: a test item needs --evidence, the command run and what it showed`);
+  return d;
 }
 
 const CHECK_MAX = 256;
@@ -127,11 +149,17 @@ export function parseItemArgs(args: readonly string[]): ItemDraft[] {
     } else if (arg === "--anchor" && last >= 0) {
       drafts[last] = withAnchor(drafts[last] as ItemDraft, last, args[i + 1]);
       i += 1;
+    } else if (arg === "--source" && last >= 0) {
+      drafts[last] = withSource(drafts[last] as ItemDraft, last, args[i + 1]);
+      i += 1;
+    } else if (arg === "--evidence" && last >= 0) {
+      drafts[last] = withEvidence(drafts[last] as ItemDraft, last, args[i + 1]);
+      i += 1;
     } else throw new Error(`unexpected argument ${arg}`);
   }
   if (drafts.length === 0) throw new Error("no items");
   if (drafts.length > ITEMS_MAX) throw new Error(`at most ${ITEMS_MAX} items per put`);
-  return drafts;
+  return drafts.map((d, i) => checkedSource(d, i));
 }
 
 // Parses the agent's JSON array of {kind, title, body}; anything else is a usage error.
@@ -152,7 +180,9 @@ export function parseItems(raw: string): ItemDraft[] {
     if (isRecord(v.check)) d = withCheck(d, i, v.check.glob, v.check.pattern, v.check.block);
     if (v.applies !== undefined && v.applies !== "") d = withApplies(d, i, v.applies);
     if (Array.isArray(v.anchors)) for (const a of v.anchors) d = withAnchor(d, i, isRecord(a) && typeof a.path === "string" && typeof a.text === "string" ? `${a.path}:${a.text}` : a);
-    return d;
+    if (v.source !== undefined && v.source !== "") d = withSource(d, i, v.source);
+    if (v.evidence !== undefined && v.evidence !== "") d = withEvidence(d, i, v.evidence);
+    return checkedSource(d, i);
   });
 }
 
@@ -565,7 +595,8 @@ export async function blameItem(prefix: string, deps: ItemDeps): Promise<Item> {
 
 export function renderBlame(i: Item, now = Date.now()): string {
   const p = parseProvenance(i.provenance);
-  const lines = [`${i.id} [${i.kind}] ${i.title}`, i.body, "", `by: ${who(p)}`];
+  const lines = [`${i.id} [${i.kind}] ${i.title}`, i.body, "", `by: ${who(p)}`, `source: ${sourceWord(i.source)}`];
+  if (i.evidence) lines.push(`evidence: ${i.evidence}`);
   if (p.url) lines.push(`review: ${p.url}${p.pr ? ` (PR #${p.pr}${p.line ? `, line ${p.line}` : ""})` : ""}`);
   lines.push(`when: ${new Date(i.created_at).toISOString()} (${age(now - i.created_at)})${i.commit_sha ? ` at ${i.commit_sha.slice(0, 7)}` : ""}`);
   lines.push(`branch: ${i.branch}${i.key ? ` · key ${i.key}` : ""}`);
@@ -600,6 +631,19 @@ function parseProvenance(raw: string): Provenance {
     };
   } catch {
     return { agent: raw, user: "", github: "", url: "", pr: 0, line: 0 };
+  }
+}
+
+function sourceWord(s: ItemSource | undefined): string {
+  switch (s) {
+    case "human":
+      return "human, a person wrote it";
+    case "test":
+      return "test, the writer ran something and attached the evidence";
+    case "peer":
+      return "peer, relayed from what a teammate said and not verified by the writer";
+    default:
+      return "agent, the writing agent's own observation";
   }
 }
 

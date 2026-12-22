@@ -35,7 +35,9 @@ export function evaluateChecks(items: readonly Item[], verdicts: Readonly<Record
     const re = compile(item.check);
     const m = re?.exec(newText);
     if (!m) continue;
-    out.push({ item, match: (m[0] || newText.slice(m.index, m.index + CHECK_MATCH_CHARS)).replace(/\s+/g, " ").slice(0, CHECK_MATCH_CHARS), block: item.check.block === true });
+    // A peer rule is what a teammate said, not verified by its writer: it warns until someone confirms it.
+    const unconfirmedPeer = item.source === "peer" && item.confirmations === 0;
+    out.push({ item, match: (m[0] || newText.slice(m.index, m.index + CHECK_MATCH_CHARS)).replace(/\s+/g, " ").slice(0, CHECK_MATCH_CHARS), block: item.check.block === true && !unconfirmedPeer });
     if (out.length === CHECKS_MAX) break;
   }
   return out;

@@ -142,6 +142,10 @@ const USAGE = `meshpoint <command>
                                            backticked identifiers in the text pin the item to the
                                            files it names (stale when the text is gone, ? when its
                                            line changed); --anchor pins a quote the text lacks
+                                           --source human|test|peer after an --item says where it came
+                                           from (default agent, your own observation): a person said it,
+                                           you ran something (--evidence '<command> -> <result>' required),
+                                           or a teammate's word you did not verify (held for review)
   items retract [--org | --package <name>] <id>...
                                            retract items on the current branch; an id may be a prefix
                                            --org on put and retract: the organization scope, items that

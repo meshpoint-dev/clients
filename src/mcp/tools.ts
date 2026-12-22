@@ -62,7 +62,7 @@ export function meshpointTools(deps: ToolDeps): ToolDef[] {
     },
     {
       name: "meshpoint_items_put",
-      description: `Write knowledge items for this repository and branch. Each item: kind (${KINDS.join(", ")}), one-line title, one to three concrete sentences as body; optional key (a stable slot such as test-runner; a later item with the same key replaces this one) and supersedes (ids this item replaces). At most ${ITEMS_MAX} per call. Name files by repo-relative path; the result lists paths that do not exist in the checkout. With package (an npm package name, optionally with a semver range: "hono@>=4 <5"), the items are written to the team's upstream memory for that package instead and reach every checkout whose lockfile resolves it inside the range; admins and owners only. With me: true, the items are written to the user's personal memory (how they work: style, tools, their machine) and reach their own session start in every repository and harness, nobody else's.`,
+      description: `Write knowledge items for this repository and branch. Each item: kind (${KINDS.join(", ")}), one-line title, one to three concrete sentences as body; optional key (a stable slot such as test-runner; a later item with the same key replaces this one), supersedes (ids this item replaces), and source: human when the user said or wrote it, test with evidence (the command and what it showed) when you ran something, peer when you relay what a teammate said without verifying it, agent (default) for your own observation. At most ${ITEMS_MAX} per call. Name files by repo-relative path; the result lists paths that do not exist in the checkout. With package (an npm package name, optionally with a semver range: "hono@>=4 <5"), the items are written to the team's upstream memory for that package instead and reach every checkout whose lockfile resolves it inside the range; admins and owners only. With me: true, the items are written to the user's personal memory (how they work: style, tools, their machine) and reach their own session start in every repository and harness, nobody else's.`,
       inputSchema: {
         type: "object",
         properties: {
@@ -80,6 +80,8 @@ export function meshpointTools(deps: ToolDeps): ToolDef[] {
                 body: { type: "string" },
                 key: { type: "string" },
                 supersedes: { type: "array", items: { type: "string" } },
+                source: { type: "string", enum: ["agent", "human", "test", "peer"], description: "Where the knowledge came from. agent (default): your own observation. human: the user said or wrote it. test: you ran something; give the command and what it showed as evidence. peer: relayed from what a teammate said, which you did not verify." },
+                evidence: { type: "string", description: "For a test item: the command run and what it showed, up to 1000 characters." },
               },
               required: ["kind", "title", "body"],
               additionalProperties: false,

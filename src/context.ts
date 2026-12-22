@@ -140,6 +140,12 @@ function age(ms: number): string {
 // says how long ago, and whether the agent is still at it or waiting on a permission prompt.
 const EDITING_NOW_MS = 60_000;
 
+// The source label beside an item's kind: nothing for the agent's own observation, else the declared
+// source, so the reader weighs a person's word, a test result and a relayed claim differently.
+export function sourceTag(i: Pick<Item, "source">): string {
+  return i.source && i.source !== "agent" ? `, ${i.source}` : "";
+}
+
 // A teammate's claim covering the file: who, what they are doing, since when, and how long the
 // claim has left without their activity. The agent reads this before the items.
 export function claimLine(c: ClaimNotice, now: number): string {
@@ -184,9 +190,9 @@ export function renderEditNotice(filePath: string, items: readonly Item[], prese
     if (d && flagged(d) && d.note) {
       const now = d.line !== undefined ? `, now \`${d.line}\`` : "";
       const ask = changedLine(d) ? confirmAsk : `Verify, then retract ${id} or write the corrected item with --supersedes ${id}.`;
-      lines.push(`- Possibly stale, ${d.note}${now}: [${i.kind}] ${i.title}: ${i.body}${tags} ${ask}`);
-    } else if (reverted) lines.push(`- Possibly stale, ${reverted}: [${i.kind}] ${i.title}: ${i.body}${tags} ${confirmAsk}`);
-    else lines.push(`- [${i.kind}] ${i.title}: ${i.body}${tags}${verdictSuffix(i.id, details)}`);
+      lines.push(`- Possibly stale, ${d.note}${now}: [${i.kind}${sourceTag(i)}] ${i.title}: ${i.body}${tags} ${ask}`);
+    } else if (reverted) lines.push(`- Possibly stale, ${reverted}: [${i.kind}${sourceTag(i)}] ${i.title}: ${i.body}${tags} ${confirmAsk}`);
+    else lines.push(`- [${i.kind}${sourceTag(i)}] ${i.title}: ${i.body}${tags}${verdictSuffix(i.id, details)}`);
   }
   if (items.length > 0) lines.push(PRECEDENCE_LINE);
   return lines.join("\n");

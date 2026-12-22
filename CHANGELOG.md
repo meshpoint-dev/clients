@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.50.0
+
+Item sources. `--source human|test|peer` after an `--item` (and `source` on the MCP tool and in JSON input) says where the knowledge came from; the default, `agent`, is the writer's own observation. A `test` item needs `--evidence`, the command run and what it showed. Session start and edit notices label items that are not the agent's own (`[convention, peer]`, `[fact, test]`), the legend says what peer means when one is present, `blame` prints the source and evidence, and a blocking check on an unconfirmed peer convention warns instead of denying. The platform holds a member's peer items for review and ranks human and test items before agent items and peer items last within a kind. The skill tells the agent when to declare each source. sdk 1.29.0 (2026-12-21).
+
 ## 1.49.0
 
 Claims: who is working on what, before the edit. `meshpoint claim <id>` holds a todo or status item for this session (`--claim` on `items put` holds the items just written); the item text is the intent, its scope the files the item names plus the files the holder edits while it is live, renewed by presence and lapsing after two idle hours or when the item is retracted, superseded or its branch merges. A teammate's agent about to edit a file inside the claim reads "Claimed: alice's claude-code is working on … since …; lapses in …" in the edit notice; where the project blocks claims (Pro), Claude Code denies the edit with that reason and a retry on the same file is denied too. Session start lists the live claims, and a lapsed or released claim leaves its note on the item ("last held by …"). `meshpoint release <id>` ends a claim (admins may release anyone's), `meshpoint who [<path>]` lists them; the skill and the MCP server (`meshpoint_claim`, `meshpoint_release`, `meshpoint_who`) know the commands. With the project's auto-claim setting on (Pro), the first edit of a session holds the branch's status item. sdk 1.28.0 (2026-12-21).
