@@ -68,6 +68,21 @@ describe("doctor", () => {
     expect(renderDoctor(clean)).toMatch(/\nready$/);
   });
 
+  it("checks folder trust for hooks installed in the repository", async () => {
+    saveConfig({ baseUrl: "https://api.test", token: "tok" }, env, home);
+    mkdirSync(path.join(repo, ".codex"), { recursive: true });
+    writeFileSync(path.join(repo, ".codex", "hooks.json"), JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: "command", command: "meshpoint tap codex" }] }] } }));
+    mkdirSync(path.join(home, ".codex"), { recursive: true });
+    writeFileSync(path.join(home, ".codex", "config.toml"), `[projects."${path.join(home, "elsewhere")}"]\ntrust_level = "trusted"\n`);
+    const report = await runDoctor({ env, home, cwd: repo, fetch: fakeFetch(), now });
+    const byId = Object.fromEntries(report.checks.map((c) => [c.id, c]));
+    expect(byId["harness:codex"]).toMatchObject({ status: "ok", detail: `connected in this repo (${path.join(repo, ".codex", "hooks.json")})` });
+    expect(byId["trust:codex"]).toMatchObject({ status: "fail", detail: expect.stringContaining("codex --trust") });
+    expect(byId["trust:claude-code"]).toBeUndefined();
+    rmSync(path.join(repo, ".codex"), { recursive: true });
+    rmSync(path.join(home, ".codex"), { recursive: true });
+  });
+
   it("reports the hook runs recorded here for the project", async () => {
     const health = new Health(path.join(home, ".local", "state", "meshpoint"));
     health.record("github.com--acme--web", "start", true, 300, now - 60_000);

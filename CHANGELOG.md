@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.46.0
+
+`meshpoint doctor` reports folder trust for hooks installed in the repository (`connect --project`). Codex skips project `.codex/` files until the project is trusted and runs a hook only after its definition was reviewed; Cursor runs project hooks only in a trusted workspace; the Antigravity CLI keeps trusted folders in its settings. Each `trust:<harness>` line reads the harness's own store on disk and prints the vendor step that grants trust. Claude Code and OpenCode run hooks before trust, so they have no line (2026-12-21).
+
 ## 1.45.0
 
 Quiet nudges in every harness (platform #11). The checkpoint nudge now rides a channel the user never sees: Cursor `postToolUse` `additional_context` on the first tool call after it falls due (the `stop` hook never answers `followup_message`); Antigravity the `injectSteps` system message of the next prompt's first model call (`Stop` always answers `stop`); pi the hidden custom message of the next user prompt (`agent_before_settle` only spools); OpenCode the system prompt of the next user turn through `experimental.chat.system.transform` (no more `promptAsync` follow-up). OpenClaw already delivered it inside the bootstrap context (2026-12-21).

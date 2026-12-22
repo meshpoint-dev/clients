@@ -5,7 +5,8 @@ import { homedir } from "node:os";
 import { configPath, loadConfig, PROJECT_SETTINGS_FILE, repoContext, resolveVerbosity, spoolDir, stateDir, type Config, type Environment } from "./config.js";
 import { Health, type EventHealth } from "./health.js";
 import { api, ApiError, freshConfig } from "./control.js";
-import { detectHarnesses, type HarnessStatus } from "./detect.js";
+import { detectHarnesses, type Harness, type HarnessStatus } from "./detect.js";
+import { trustChecks } from "./trust.js";
 import { replaySessionStart, type Runner } from "./replay.js";
 
 export type CheckStatus = "ok" | "fail" | "info";
@@ -96,12 +97,16 @@ export async function runDoctor(opts: DoctorOptions = {}): Promise<DoctorReport>
   const present = userScope.filter((h) => h.detected);
   if (present.length === 0) checks.push({ id: "harness", status: "fail", detail: "no coding harness found on this machine" });
   const connected: HarnessStatus[] = [];
+  const inRepo: Harness[] = [];
   for (const h of present) {
     const inProject = projectScope.find((p) => p.harness === h.harness);
     const where = h.connected ? "user scope" : inProject?.connected ? `this repo (${inProject.hookPath})` : null;
     checks.push(where ? { id: `harness:${h.harness}`, status: "ok", detail: `connected in ${where}` } : { id: `harness:${h.harness}`, status: "fail", detail: `found but not connected; run ${h.command}` });
     if (where) connected.push(h.connected ? h : (inProject as HarnessStatus));
+    if (!h.connected && inProject?.connected) inRepo.push(h.harness);
   }
+  // Hooks installed in the repository run only once the harness trusts the folder.
+  if (repo) checks.push(...trustChecks(inRepo, { root: repo.root, home, env }));
   if (opts.hooks && repo && config) {
     for (const h of connected) checks.push(await replaySessionStart(h, repo.root, opts.run, now));
   } else if (opts.hooks) {
