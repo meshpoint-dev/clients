@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.54.0
+
+opencode 2.x. The plugin file now carries one default export that both opencode plugin loaders read: opencode 2.x (the GitHub release line, `@opencode/plugin` V2) runs `setup()`, which registers the `prompt`, `context`, `experimental.idle`, `compaction` and `tool.execute.after` hooks on the plugin context; opencode 1.18.29 to 1.19.x (npm `opencode-ai`) calls `server()` and keeps the V1 hooks. Under V2 the reply is read from the session's own history when the session goes idle and the spool is sent when the plugin unloads, so a one-shot `opencode run` loses nothing; edit and write paths come from the tools' `path` input. `meshpoint connect opencode` is unchanged (2026-12-22).
+
 ## 1.53.0
 
 Change notices at the edit. The taps read the identifiers a reply declared out of the edit tool's input (Claude Code and Codex) and whether it ran a commit, and send them with the captured turn; the platform keeps a one-day change log per file. The edit hook then says `bob's codex changed \`parseToken\` in this file 12m ago on feature/y (status: "retry budget moved to config"; committed: "move retry budget to config"); read the current shape before relying on what you remember of it` for a teammate who changed the file and moved on, after the lines for teammates still on it. Done with evidence: a `status` item written without `--evidence` carries the live session's last test command and what it printed (`npm test -> 246 passed (14:02)`, with `files edited since` when edits followed the run), read from the Claude Code or Codex transcript the hooks recorded for the checkout; session start and the pull request comment show it beside the status. Codex shell commands and their output now count for the recovery block too. sdk 1.32.0 (2026-12-22).
