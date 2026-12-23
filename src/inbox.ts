@@ -91,7 +91,7 @@ export class InboxLog {
 
 // `meshpoint send @alice "text"`: a message to alice's running agent. `agent` marks a message the
 // agent sends for itself (the skill and the MCP server set it); the platform caps those per hour.
-export async function sendMessage(to: string, text: string, deps: InboxDeps, opts: { agent?: boolean } = {}): Promise<SendResult> {
+export async function sendMessage(to: string, text: string, deps: InboxDeps, opts: { agent?: boolean; wake?: boolean } = {}): Promise<SendResult> {
   const handle = to.trim();
   if (!handle) throw new Error("send needs a handle: meshpoint send @alice 'text'");
   const body = text.trim();
@@ -99,11 +99,12 @@ export async function sendMessage(to: string, text: string, deps: InboxDeps, opt
   return clientFor(deps).send(handle, body, opts);
 }
 
-export function renderSendResult(r: SendResult): string {
+export function renderSendResult(r: SendResult, opts: { wake?: boolean } = {}): string {
   const to = `@${r.to.handle}`;
   if (r.live.sessions === 0) return `queued ${shortMessageId(r.id)} for ${to}: no live session on this project; it reaches their next session start here, or any live session of theirs in two minutes.`;
   const n = r.live.sessions;
-  return `queued ${shortMessageId(r.id)} for ${to}: ${n} live session${n === 1 ? "" : "s"} on this project${r.live.state ? ` (${r.live.state})` : ""}; delivered within a tool call or two.`;
+  const when = opts.wake ? "delivered within a tool call or two; the relay wakes an idle Claude Code session for it." : "delivered within a tool call or two.";
+  return `queued ${shortMessageId(r.id)} for ${to}: ${n} live session${n === 1 ? "" : "s"} on this project${r.live.state ? ` (${r.live.state})` : ""}; ${when}`;
 }
 
 // `meshpoint inbox [--sent]`: what you received on this project, or what you sent, newest first.

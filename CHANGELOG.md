@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.56.0
+
+`meshpoint send --wake` asks for the teammate's idle Claude Code session to be woken for the message: their relay pushes it into the session's messaging socket at once instead of holding it for the next prompt, the agent tells its user in one line, acks, and does nothing else until they answer; the Rex pane carries the waiting mark meanwhile. Without the flag an idle session still gets the message at its next prompt. Needs the platform of 2026-12-23 and `@meshpoint/sdk` 1.33.0 (2026-12-23).
+
 ## 1.55.2
 
 The relay finds a session's terminal for the Rex record through `/proc/<pid>/stat` (the controlling terminal's device number), which a user service may read; the stdout link under `/proc/<pid>/fd` is refused to a service by the ptrace scope, so the mark never appeared when the relay ran under systemd (2026-12-22).

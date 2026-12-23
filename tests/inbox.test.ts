@@ -63,6 +63,9 @@ describe("inbox rendering", () => {
       "queued 3f9c1a2b for @alice: no live session on this project; it reaches their next session start here, or any live session of theirs in two minutes.",
     );
     expect(renderSendResult({ id: "3f9c1a2b-0000-4000-8000-000000000001", to: { user: "u", handle: "alice" }, live: { sessions: 2, state: "working" } })).toBe("queued 3f9c1a2b for @alice: 2 live sessions on this project (working); delivered within a tool call or two.");
+    expect(renderSendResult({ id: "3f9c1a2b-0000-4000-8000-000000000001", to: { user: "u", handle: "alice" }, live: { sessions: 1, state: null } }, { wake: true })).toBe(
+      "queued 3f9c1a2b for @alice: 1 live session on this project; delivered within a tool call or two; the relay wakes an idle Claude Code session for it.",
+    );
     expect(renderMembers([{ id: "u", handle: "alice", name: "Alice", email: "a@x.test", role: "member" }, { id: "v", handle: null, name: null, email: "b@x.test", role: "owner" }])).toBe("@alice  Alice  (member)\n@(no handle)  b@x.test  (owner)");
   });
 

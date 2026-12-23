@@ -169,10 +169,12 @@ const USAGE = `meshpoint <command>
   items confirm <id>...                    confirm items on the current branch (counts toward their rank)
   why <path> [--json]                      the branch's items about one file: those that name it, then
                                            those written while it was being edited
-  send [--agent] @<handle> <text>          message a teammate's running agent, in whatever harness and
+  send [--agent] [--wake] @<handle> <text> message a teammate's running agent, in whatever harness and
                                            machine they use (Team and Pro); it lands within a tool call
                                            on a working session on this project, else at their next
-                                           session start. --agent marks a message sent by your agent
+                                           session start. --agent marks a message sent by your agent;
+                                           --wake has their relay push it into an idle Claude Code
+                                           session at once instead of waiting for its next prompt
   inbox [--sent] [--all] [--json]          messages you received on this project with their receipts,
                                            or those you sent (--all: every member's, admins and owners)
   inbox ack <id>...                        mark received messages read (ids or their first 8 characters)
@@ -536,7 +538,7 @@ async function main(argv: string[]): Promise<number> {
       return out.claimed.length === 0 && out.refused.length > 0 ? 1 : 0;
     }
     case "send": {
-      const words = rest.filter((a) => a !== "--agent" && a !== "--json");
+      const words = rest.filter((a) => a !== "--agent" && a !== "--wake" && a !== "--json");
       const to = words[0];
       if (!to) throw new Error("send needs a handle and the message: meshpoint send @alice 'stop, I am on the token refresh'");
       const text = words.slice(1).join(" ");
@@ -544,8 +546,9 @@ async function main(argv: string[]): Promise<number> {
       const config = await requireConfig();
       const repo = repoContext(process.cwd());
       if (!repo) throw new Error("not inside a git repo with an origin remote");
-      const out = await withAuth(config, (c) => sendMessage(to, text, { config: c, repo }, { agent: rest.includes("--agent") }));
-      console.log(rest.includes("--json") ? JSON.stringify(out) : renderSendResult(out));
+      const wake = rest.includes("--wake");
+      const out = await withAuth(config, (c) => sendMessage(to, text, { config: c, repo }, { agent: rest.includes("--agent"), wake }));
+      console.log(rest.includes("--json") ? JSON.stringify(out) : renderSendResult(out, { wake }));
       return 0;
     }
     case "inbox": {

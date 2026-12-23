@@ -115,10 +115,11 @@ export function pushToClaude(session: Pick<ClaudeSession, "socket" | "token">, t
 }
 
 // Whether a message goes into the session now or waits for its next hook: a handoff offer always
-// goes (it wakes an idle session so the agent relays it), a plain message only while the session
-// is working, so nobody's idle agent starts a turn over a note.
-export function planDelivery(m: Pick<Message, "handoff">, status: string): "push" | "hold" {
-  if (m.handoff) return "push";
+// goes (it wakes an idle session so the agent relays it), and so does a message its sender marked
+// wake (`meshpoint send --wake`); any other message only while the session is working, so nobody's
+// idle agent starts a turn over a note.
+export function planDelivery(m: Pick<Message, "handoff" | "wake">, status: string): "push" | "hold" {
+  if (m.handoff || m.wake) return "push";
   return status === "busy" ? "push" : "hold";
 }
 
@@ -127,6 +128,7 @@ export function planDelivery(m: Pick<Message, "handoff">, status: string): "push
 export function relayFrame(m: Message, now: number): string {
   const lines = [renderMessages([m], 0, now)];
   if (m.handoff) lines.push("This offer woke the session. Tell your user in one line that it waits and how to take it; if your user already said yes to taking handoffs earlier in this session, run `meshpoint take " + m.handoff + " --yes` yourself. Otherwise do nothing else until they answer.");
+  else if (m.wake) lines.push("The sender asked for this message to wake the session. After the line to your user and the ack, do nothing else until they answer.");
   return lines.join("\n");
 }
 
@@ -404,9 +406,9 @@ export class Relay {
         await (this.deps.push ?? pushToClaude)(h.session, relayFrame(m, this.now()));
         this.pushed += 1;
         this.say(`pushed ${shortMessageId(m.id)} into ${h.session.session.slice(0, 8)}`);
-        // An offer that woke an idle session still waits for the user; a message a working agent
-        // reads needs no mark.
-        if (m.handoff) this.markRex(h, m);
+        // An offer or a wake message that woke an idle session still waits for the user; a message a
+        // working agent reads needs no mark.
+        if (m.handoff || h.session.status !== "busy") this.markRex(h, m);
         this.writeStatus();
         return;
       } catch (err) {

@@ -129,15 +129,21 @@ describe("the socket write", () => {
 });
 
 describe("delivery policy and frames", () => {
-  it("pushes handoff offers always and plain messages only into a busy session", () => {
+  it("pushes handoff offers and wake messages always, other messages only into a busy session", () => {
     expect(planDelivery(message(), "busy")).toBe("push");
     expect(planDelivery(message(), "idle")).toBe("hold");
     expect(planDelivery(message({ handoff: "h1" }), "idle")).toBe("push");
+    expect(planDelivery(message({ wake: true }), "idle")).toBe("push");
+    expect(planDelivery(message({ wake: true }), "shell")).toBe("push");
   });
 
   it("writes the hooks' peer lines, plus what a woken session may do about an offer", () => {
     expect(relayFrame(message(), NOW)).toContain('Meshpoint message 3f9c1a2b from @bob (sent 2m ago from acme/web @ feat/token): "stop, I am on the token refresh"');
     expect(relayFrame(message(), NOW)).not.toContain("woke");
+    expect(relayFrame(message(), NOW)).not.toContain("wake the session");
+    const woken = relayFrame(message({ wake: true }), NOW);
+    expect(woken).toContain("run `meshpoint inbox ack 3f9c1a2b`");
+    expect(woken).toContain("The sender asked for this message to wake the session. After the line to your user and the ack, do nothing else until they answer.");
     const offer = relayFrame(message({ handoff: "h1", text: "take it: meshpoint take h1" }), NOW);
     expect(offer).toContain("Meshpoint handoff 3f9c1a2b from @bob");
     expect(offer).toContain("run `meshpoint take h1 --yes` yourself");
@@ -273,6 +279,18 @@ describe("Relay", () => {
     await new Promise((r) => setTimeout(r, 0));
     expect(failing.pending.count("/home/u/Code/web")).toBe(1);
     expect(failing.events.some((e) => e.includes("failed") && e.includes("held"))).toBe(true);
+  });
+
+  it("pushes a wake message into an idle session and marks its Rex pane", async () => {
+    const { r, sockets, pushes, ttyWrites, pending } = relay(() => [session({ status: "idle" })]);
+    r.scan();
+    sockets[0]!.socket.deliver(message({ wake: true, text: "stop now" }));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(pushes).toHaveLength(1);
+    expect(pushes[0]!.text).toContain('"stop now"');
+    expect(pushes[0]!.text).toContain("wake the session");
+    expect(ttyWrites).toEqual([statusSequence("blocked", { kind: "question", msg: "Meshpoint: message 3f9c1a2b from @bob" })]);
+    expect(pending.count("/home/u/Code/web")).toBe(0);
   });
 
   it("closes the socket of a session that ended, skips checkouts without an origin, and removes its status on stop", () => {
