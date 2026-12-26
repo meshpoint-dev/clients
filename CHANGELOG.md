@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.56.1
+
+A wake message is written into the session as two lines, the message and what to do with it; the hooks' longer peer paragraph is left out, since Claude Code shows a socket message as a visible turn and adds its own peer caveat under it (2026-12-26).
+
 ## 1.56.0
 
 `meshpoint send --wake` asks for the teammate's idle Claude Code session to be woken for the message: their relay pushes it into the session's messaging socket at once instead of holding it for the next prompt, the agent tells its user in one line, acks, and does nothing else until they answer; the Rex pane carries the waiting mark meanwhile. Without the flag an idle session still gets the message at its next prompt. Needs the platform of 2026-12-23 and `@meshpoint/sdk` 1.33.0 (2026-12-23).

@@ -124,11 +124,14 @@ export function planDelivery(m: Pick<Message, "handoff" | "wake">, status: strin
 }
 
 // The text written into the session: the same peer lines the hooks inject, plus what a session the
-// relay woke may do about an offer.
+// relay woke may do about an offer. A wake message is two lines, since Claude Code shows a socket
+// message as a visible turn and adds its own peer caveat under it.
 export function relayFrame(m: Message, now: number): string {
+  if (m.wake && !m.handoff) {
+    return [renderMessages([m], 0, now).split("\n")[0]!, `The sender woke this session for it. Tell your user in one line who wrote it and what it says, run \`meshpoint inbox ack ${shortMessageId(m.id)}\`, then do nothing else until they answer.`].join("\n");
+  }
   const lines = [renderMessages([m], 0, now)];
   if (m.handoff) lines.push("This offer woke the session. Tell your user in one line that it waits and how to take it; if your user already said yes to taking handoffs earlier in this session, run `meshpoint take " + m.handoff + " --yes` yourself. Otherwise do nothing else until they answer.");
-  else if (m.wake) lines.push("The sender asked for this message to wake the session. After the line to your user and the ack, do nothing else until they answer.");
   return lines.join("\n");
 }
 

@@ -140,10 +140,11 @@ describe("delivery policy and frames", () => {
   it("writes the hooks' peer lines, plus what a woken session may do about an offer", () => {
     expect(relayFrame(message(), NOW)).toContain('Meshpoint message 3f9c1a2b from @bob (sent 2m ago from acme/web @ feat/token): "stop, I am on the token refresh"');
     expect(relayFrame(message(), NOW)).not.toContain("woke");
-    expect(relayFrame(message(), NOW)).not.toContain("wake the session");
-    const woken = relayFrame(message({ wake: true }), NOW);
-    expect(woken).toContain("run `meshpoint inbox ack 3f9c1a2b`");
-    expect(woken).toContain("The sender asked for this message to wake the session. After the line to your user and the ack, do nothing else until they answer.");
+    expect(relayFrame(message(), NOW)).not.toContain("woke this session");
+    expect(relayFrame(message({ wake: true }), NOW).split("\n")).toEqual([
+      'Meshpoint message 3f9c1a2b from @bob (sent 2m ago from acme/web @ feat/token): "stop, I am on the token refresh"',
+      "The sender woke this session for it. Tell your user in one line who wrote it and what it says, run `meshpoint inbox ack 3f9c1a2b`, then do nothing else until they answer.",
+    ]);
     const offer = relayFrame(message({ handoff: "h1", text: "take it: meshpoint take h1" }), NOW);
     expect(offer).toContain("Meshpoint handoff 3f9c1a2b from @bob");
     expect(offer).toContain("run `meshpoint take h1 --yes` yourself");
@@ -288,7 +289,7 @@ describe("Relay", () => {
     await new Promise((r) => setTimeout(r, 0));
     expect(pushes).toHaveLength(1);
     expect(pushes[0]!.text).toContain('"stop now"');
-    expect(pushes[0]!.text).toContain("wake the session");
+    expect(pushes[0]!.text).toContain("woke this session");
     expect(ttyWrites).toEqual([statusSequence("blocked", { kind: "question", msg: "Meshpoint: message 3f9c1a2b from @bob" })]);
     expect(pending.count("/home/u/Code/web")).toBe(0);
   });
