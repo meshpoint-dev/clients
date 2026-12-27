@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.57.1
+
+The forecast's snapshot commit carries its own author identity, so a machine without `user.name` and `user.email` configured still forecasts; 1.57.0 did not publish (2026-12-26).
+
 ## 1.57.0
 
 Merge forecast at the edit. When a change notice names a teammate's commit on another branch, the edit hook asks `git merge-tree` whether that commit conflicts with this checkout's own work, HEAD plus the working tree snapshotted on a temporary index, and the change line says so: "merge-tree says conflict with your branch at lines 10-14 of the merged file", "merges cleanly with your branch", or "not pushed yet; no forecast". A commit not yet local is fetched detached, at most once per branch per ten minutes, so the hook never waits for the network; newest change per branch, three branches at most; results cached per snapshot under `~/.local/state/meshpoint/forecast/`. Every harness with an edit hook, every plan, nothing platform-side. Needs git 2.38 or later; older git shows the change line as before (2026-12-26).

@@ -57,6 +57,9 @@ describe("merge forecast", () => {
 
   it("forecasts a conflict from the working tree, names the hunk, and leaves the user's index alone", () => {
     const sha = repo(root);
+    // No git identity on this machine, as on a CI runner: the snapshot commit carries its own.
+    git(root, "config", "user.name", "");
+    git(root, "config", "user.email", "");
     // An uncommitted edit of the same line, plus a staged edit elsewhere the snapshot must not disturb.
     writeFileSync(path.join(root, "src.ts"), LINES.map((l, i) => (i === 9 ? "line 10 by alice" : l)).join("\n") + "\n");
     writeFileSync(path.join(root, "other.ts"), "export const other = 2;\n");

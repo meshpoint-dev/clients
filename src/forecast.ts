@@ -13,6 +13,7 @@ export const FORECAST_FETCH_MS = 10 * 60_000;
 export const FORECAST_FETCH_SETTLE_MS = 60_000;
 export const FORECAST_MAX_BRANCHES = 3;
 const CACHE_MAX = 50;
+const SNAPSHOT_IDENTITY = { GIT_AUTHOR_NAME: "meshpoint", GIT_AUTHOR_EMAIL: "meshpoint@localhost", GIT_COMMITTER_NAME: "meshpoint", GIT_COMMITTER_EMAIL: "meshpoint@localhost" };
 
 export type Forecast =
   // The teammate's commit merges into this checkout without touching the file in conflict.
@@ -171,7 +172,8 @@ export class MergeForecast {
       if (removed.length > 0 && this.git(["rm", "--cached", "--quiet", "--", ...removed], env)?.status !== 0) return null;
       const tree = this.git(["write-tree"], env)?.stdout.trim();
       if (!tree) return null;
-      const commit = this.git(["commit-tree", tree, "-p", "HEAD", "-m", "meshpoint merge forecast"])?.stdout.trim();
+      // A dangling commit for the comparison only; its own identity, so a machine without one configured still forecasts.
+      const commit = this.git(["commit-tree", tree, "-p", "HEAD", "-m", "meshpoint merge forecast"], SNAPSHOT_IDENTITY)?.stdout.trim();
       return commit || null;
     } finally {
       rmSync(index, { force: true });
