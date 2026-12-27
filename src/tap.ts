@@ -14,6 +14,7 @@ import { INBOX_CHECK_MS, INBOX_WAIT_MS, renderMessages, SOCKET_RETRY_MS, type In
 import { renderFrozen, type Handoffs } from "./handoff.js";
 import type { RelayPending } from "./relay.js";
 import { commitOf } from "./changes.js";
+import type { MergeForecast } from "./forecast.js";
 import { renderRecovery } from "./recovery.js";
 import { directDependencies } from "./lockfile.js";
 import type { Spool, SpooledTurn } from "./spool.js";
@@ -90,6 +91,8 @@ export interface TapCoreDeps {
   notify?: (msg: string) => void;
   // Messages the relay took for this checkout and left for the hooks. Absent: no relay here.
   relayPending?: RelayPending;
+  // Merge forecast against teammates' committed changes at the edit. Absent: change lines carry none.
+  forecast?: MergeForecast;
 }
 
 // The slice of a WebSocket the inbox uses.
@@ -288,7 +291,9 @@ export class Tap {
     // with the reason: the edit is the moment to fix or confirm them.
     const stale = cached ? staleForFile(cached.items, details, rel) : [];
     const items = [...stale, ...own, ...fetched.filter((i) => i.from_project || i.pending)];
-    return { out: renderEditNotice(rel, items, ctx?.presence ?? [], this.now(), warnings, details, claim, ctx?.changes ?? []), reached: ctx !== null, items: items.length, ids: items.map((i) => i.id), claim };
+    const changes = ctx?.changes ?? [];
+    const forecasts = changes.length > 0 && this.deps.forecast ? this.deps.forecast.forFile(rel, changes, this.repo.branch) : new Map();
+    return { out: renderEditNotice(rel, items, ctx?.presence ?? [], this.now(), warnings, details, claim, changes, forecasts), reached: ctx !== null, items: items.length, ids: items.map((i) => i.id), claim };
   }
 
   async user(prompt: string): Promise<void> {

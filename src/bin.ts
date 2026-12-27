@@ -35,6 +35,7 @@ import { executeHandoff, findTranscript, Handoffs, renderHandoff, renderNow, ren
 import { spawnHandoffProcess } from "./handoff-process.js";
 import { liveTestEvidence } from "./changes.js";
 import { installRelay, readClaudeSessions, claudeSessionsDir, Relay, RelayPending, RELAY_SCAN_MS, relayState, renderRelayStatus, uninstallRelay } from "./relay.js";
+import { MergeForecast } from "./forecast.js";
 import { clearRex, notifyRex, rexPane } from "./rex.js";
 import { hostname } from "node:os";
 import { createInterface } from "node:readline";
@@ -990,6 +991,7 @@ async function main(argv: string[]): Promise<number> {
         machine: machineLabel(c),
         notify: (msg: string) => void notifyRex(msg),
         relayPending: new RelayPending(stateDir()),
+        forecast: (root: string) => new MergeForecast(root, stateDir()),
         ...(rexPane() ? { pane: rexPane()! } : {}),
         ...(harness ? { harness } : {}),
       });

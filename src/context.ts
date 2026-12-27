@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:f
 import path from "node:path";
 import { type Change, isExpired, matchesGlob, type ClaimNotice, type Item, type Presence } from "@meshpoint/sdk";
 import { changeLine } from "./changes.js";
+import type { Forecast } from "./forecast.js";
 import { shortId } from "./items.js";
 import { changedLine, flagged, revertedNote, type Detail, type Verdict } from "./verify.js";
 
@@ -174,12 +175,12 @@ export function presenceLine(p: Presence, now: number): string {
 
 // The notice injected around an edit, or "" when there is nothing to say. An item this checkout
 // found stale or suspect says why, so the agent fixes or retracts it while it has the file open.
-export function renderEditNotice(filePath: string, items: readonly Item[], presence: readonly Presence[], now: number, warnings: readonly string[] = [], details: ReadonlyMap<string, Detail> = new Map(), claim: ClaimNotice | null = null, changes: readonly Change[] = []): string {
+export function renderEditNotice(filePath: string, items: readonly Item[], presence: readonly Presence[], now: number, warnings: readonly string[] = [], details: ReadonlyMap<string, Detail> = new Map(), claim: ClaimNotice | null = null, changes: readonly Change[] = [], forecasts: ReadonlyMap<string, Forecast> = new Map()): string {
   if (items.length === 0 && presence.length === 0 && warnings.length === 0 && !claim && changes.length === 0) return "";
   const lines = [`Meshpoint, ${filePath}:`, ...warnings];
   if (claim) lines.push(claimLine(claim, now));
   for (const p of presence) lines.push(presenceLine(p, now));
-  for (const c of changes) lines.push(changeLine(c, now));
+  for (const c of changes) lines.push(changeLine(c, now, c.commit ? forecasts.get(c.commit.sha) : undefined));
   for (const i of items) {
     const tags = `${i.from_project ? ` (from ${projectLabel(i.from_project)})` : ""}${i.pending ? " (held for review; not yet the team's)" : ""}`;
     const d = details.get(i.id);

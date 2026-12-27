@@ -6,6 +6,7 @@ import { Health } from "./health.js";
 import { Handoffs } from "./handoff.js";
 import { InboxLog } from "./inbox.js";
 import { RelayPending } from "./relay.js";
+import { MergeForecast } from "./forecast.js";
 import { notifyRex, rexPane } from "./rex.js";
 import { spawnHandoffProcess } from "./handoff-process.js";
 import { hostname } from "node:os";
@@ -38,6 +39,7 @@ export async function openTap(session: string, cwd: string, harness?: string): P
     handoffs: new Handoffs(stateDir()),
     spawnHandoff: spawnHandoffProcess,
     relayPending: new RelayPending(stateDir()),
+    forecast: new MergeForecast(repo.root, stateDir()),
     machine: config.machine ?? hostname(),
     notify: (msg: string) => void notifyRex(msg),
     ...(rexPane() ? { pane: rexPane()! } : {}),

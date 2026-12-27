@@ -10,6 +10,7 @@
 
 import path from "node:path";
 import type { Change, TurnCommit } from "@meshpoint/sdk";
+import { forecastNote, type Forecast } from "./forecast.js";
 import type { Run, TranscriptEntry } from "./claude-code/transcript.js";
 import { parseTranscript as parseClaudeCodeTranscript } from "./claude-code/transcript.js";
 import { parseCodexTranscript } from "./codex/transcript.js";
@@ -116,10 +117,11 @@ function age(ms: number): string {
   return h < 24 ? `${h}h ago` : `${Math.floor(h / 24)}d ago`;
 }
 
-// The line at the edit. Symbols say what moved; the status says why; the commit says it landed.
-export function changeLine(c: Change, now: number): string {
+// The line at the edit. Symbols say what moved; the status says why; the commit says it landed;
+// the forecast says whether it merges with this checkout's own work.
+export function changeLine(c: Change, now: number, forecast?: Forecast): string {
   const who = `${c.user}'s ${c.agent}`;
   const what = c.symbols.length > 0 ? `changed ${c.symbols.map((s: string) => `\`${s}\``).join(", ")} in this file` : "changed this file";
   const notes = [c.status ? `status: "${c.status}"` : "", c.commit ? `committed: "${c.commit.subject}"` : "not committed"].filter(Boolean);
-  return `- ${who} ${what} ${age(now - c.at)} on ${c.branch} (${notes.join("; ")}); read the current shape before relying on what you remember of it.`;
+  return `- ${who} ${what} ${age(now - c.at)} on ${c.branch} (${notes.join("; ")}${forecastNote(forecast)}); read the current shape before relying on what you remember of it.`;
 }

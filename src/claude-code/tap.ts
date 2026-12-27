@@ -6,6 +6,7 @@ import type { Health } from "../health.js";
 import type { InboxLog } from "../inbox.js";
 import type { Handoffs } from "../handoff.js";
 import type { RelayPending } from "../relay.js";
+import type { MergeForecast } from "../forecast.js";
 import type { SessionCache } from "../context.js";
 import type { Spool } from "../spool.js";
 import { Tap, type LocalChecks } from "../tap.js";
@@ -105,6 +106,8 @@ export interface TapDeps {
   notify?: (msg: string) => void;
   // Messages the relay left for this checkout's hooks.
   relayPending?: RelayPending;
+  // Merge forecast for the checkout, built per repo root like `local`.
+  forecast?: (root: string) => MergeForecast;
 }
 
 // One hook event in, one JSON answer out. Claude Code and Codex share the hook protocol (event
@@ -143,6 +146,7 @@ export async function runClaudeCodeTap(payload: HookPayload, deps: TapDeps): Pro
     ...(deps.pane ? { pane: deps.pane } : {}),
     ...(deps.notify ? { notify: deps.notify } : {}),
     ...(deps.relayPending ? { relayPending: deps.relayPending } : {}),
+    ...(deps.forecast ? { forecast: deps.forecast(repo.root) } : {}),
   });
   tap.seen(payload.transcript_path);
 

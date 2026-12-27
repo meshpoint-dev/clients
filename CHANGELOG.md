@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.57.0
+
+Merge forecast at the edit. When a change notice names a teammate's commit on another branch, the edit hook asks `git merge-tree` whether that commit conflicts with this checkout's own work, HEAD plus the working tree snapshotted on a temporary index, and the change line says so: "merge-tree says conflict with your branch at lines 10-14 of the merged file", "merges cleanly with your branch", or "not pushed yet; no forecast". A commit not yet local is fetched detached, at most once per branch per ten minutes, so the hook never waits for the network; newest change per branch, three branches at most; results cached per snapshot under `~/.local/state/meshpoint/forecast/`. Every harness with an edit hook, every plan, nothing platform-side. Needs git 2.38 or later; older git shows the change line as before (2026-12-26).
+
 ## 1.56.1
 
 A wake message is written into the session as two lines, the message and what to do with it; the hooks' longer peer paragraph is left out, since Claude Code shows a socket message as a visible turn and adds its own peer caveat under it (2026-12-26).
