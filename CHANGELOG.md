@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.58.0
+
+Presence at the edit. The first edit of each file in a session sends the session's edited files to the platform right away, so a teammate who then touches one of them reads "X is editing this file now on <branch>" within seconds; before, the paths rode the capture batch and arrived up to a minute later, after a short task was already done. One small request per new file, never waited on for more than 0.8 s (2026-12-27).
+
 ## 1.57.1
 
 The forecast's snapshot commit carries its own author identity, so a machine without `user.name` and `user.email` configured still forecasts; 1.57.0 did not publish (2026-12-26).

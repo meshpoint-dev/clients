@@ -87,6 +87,15 @@ export class SessionCache {
     return true;
   }
 
+  // The files this session has edited, in order of first edit.
+  edits(session: string): string[] {
+    try {
+      return (JSON.parse(readFileSync(this.editsFile(session), "utf8")) as string[]).filter((f) => !f.startsWith("\u0000"));
+    } catch {
+      return [];
+    }
+  }
+
   forget(session: string): void {
     rmSync(this.recallFile(session), { force: true });
     rmSync(this.editsFile(session), { force: true });

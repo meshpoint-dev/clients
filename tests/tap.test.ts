@@ -180,7 +180,7 @@ describe("claude code tap", () => {
 
   it("reports the live state once per change: working at the prompt, blocked at a permission prompt, idle at stop", async () => {
     const d = deps();
-    const states = () => calls.filter((c) => c.method === "POST" && c.url.includes("/v1/presence")).map((c) => (c.body as { state?: string; paths?: unknown }).state);
+    const states = () => calls.filter((c) => c.method === "POST" && c.url.includes("/v1/presence") && (c.body as { state?: string }).state !== undefined).map((c) => (c.body as { state?: string }).state);
     await runClaudeCodeTap(payload("UserPromptSubmit", { prompt: "go" }), d);
     await runClaudeCodeTap(payload("PreToolUse", { tool_name: "Edit", tool_input: { file_path: "/repo/src/a.ts" } }), d);
     expect(states()).toEqual(["working"]);
@@ -192,6 +192,20 @@ describe("claude code tap", () => {
     // A new process for the same session knows the last state and stays quiet.
     await runClaudeCodeTap(payload("Stop"), deps());
     expect(states()).toEqual(["working", "blocked", "idle"]);
+  });
+
+  it("announces the session's edited files at the first edit of each, so teammates see them before the capture batch", async () => {
+    const d = deps({ cache: new SessionCache(dir) });
+    const announced = () => calls.filter((c) => c.method === "POST" && c.url.includes("/v1/presence") && (c.body as { paths?: unknown }).paths !== undefined).map((c) => (c.body as { paths: string[] }).paths);
+    await runClaudeCodeTap(payload("PreToolUse", { tool_name: "Edit", tool_input: { file_path: "/repo/src/a.ts", old_string: "x", new_string: "y" } }), d);
+    expect(announced()).toEqual([["src/a.ts"]]);
+    // The PostToolUse of the same edit and a later edit of the same file send nothing more.
+    await runClaudeCodeTap(payload("PostToolUse", { tool_name: "Edit", tool_input: { file_path: "/repo/src/a.ts", old_string: "x", new_string: "y" } }), d);
+    await runClaudeCodeTap(payload("PreToolUse", { tool_name: "Edit", tool_input: { file_path: "/repo/src/a.ts", old_string: "y", new_string: "z" } }), d);
+    expect(announced()).toEqual([["src/a.ts"]]);
+    // A second file goes out with the whole set, since the platform replaces the paths it holds.
+    await runClaudeCodeTap(payload("PreToolUse", { tool_name: "Write", tool_input: { file_path: "/repo/src/b.ts", content: "" } }), d);
+    expect(announced()).toEqual([["src/a.ts"], ["src/a.ts", "src/b.ts"]]);
   });
 
   it("renders the session-start inject from recall and presence", async () => {
@@ -273,7 +287,7 @@ describe("claude code tap", () => {
       hookEventName: "PreToolUse",
       additionalContext: "Meshpoint, src/lock.ts:\n- alice's codex edited this file 1m ago on feature/x.\n- Possibly stale, the line holding `lock` in src/lock.ts changed since, now `const lock = 2;`: [gotcha] Lock order: a before b Verify, then confirm g1aaaaaa if it still holds, else retract g1aaaaaa or write the corrected item with --supersedes g1aaaaaa.\n- [convention] Lock files are owned by api: Change src/lock.ts in api first. (from acme/api)\n" + PRECEDENCE_LINE,
     });
-    expect(calls.at(-1)?.url).toContain("/v1/context?project=github.com--acme--web&branch=master&path=src%2Flock.ts");
+    expect(calls.some((c) => c.url.includes("/v1/context?project=github.com--acme--web&branch=master&path=src%2Flock.ts"))).toBe(true);
     expect(await runClaudeCodeTap(payload("PreToolUse", { tool_name: "Edit", tool_input: { file_path: "/repo/src/lock.ts" } }), d)).toBe("{}");
     expect(await runClaudeCodeTap(payload("PreToolUse", { tool_name: "Write", tool_input: { file_path: "/elsewhere/x.ts" } }), d)).toBe("{}");
     // Convention checks run on every edit, even after the file's notice was shown, and only on the new text.

@@ -236,7 +236,7 @@ export class Tap {
       if (this.deps.cache && !this.deps.cache.firstEdit(this.deps.session, rel) && !this.deps.checkpoints.claimDenied(this.deps.session, rel)) {
         return { out: warnings.length > 0 ? renderEditNotice(rel, [], [], this.now(), warnings) : "", reached: true };
       }
-      const shown = await this.notice(rel, warnings);
+      const [shown] = await Promise.all([this.notice(rel, warnings), this.announce()]);
       if (shown.items > 0) this.deps.health?.record(this.repo.project, "notice", true, 0, this.now(), shown.items, shown.ids);
       if (shown.claim?.block) {
         deny = renderClaimBlock(shown.claim, rel, this.now());
@@ -361,6 +361,19 @@ export class Tap {
       this.deps.health?.record(this.repo.project, "correction", true, 0, this.now());
     } catch {
       // A side record only.
+    }
+  }
+
+  // The session's edited files reach the platform at the first edit of each, so a teammate's next
+  // edit notice names this agent within seconds instead of after the next capture batch. Best
+  // effort, never waited on for long: the batch carries the same paths later.
+  private async announce(): Promise<void> {
+    const paths = this.deps.cache?.edits(this.deps.session) ?? [];
+    if (paths.length === 0) return;
+    try {
+      await Promise.race([this.client(this.repo.branch).setPresence(paths), new Promise<void>((resolve) => setTimeout(resolve, STATE_WAIT_MS))]);
+    } catch {
+      // A broken mesh never breaks the harness.
     }
   }
 
